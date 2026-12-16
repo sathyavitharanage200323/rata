@@ -4,11 +4,11 @@ export const GAME_HEIGHT = 1280;
 export const LANES_X = [160, 300, 440, 580];
 
 export const LEVELS = {
-  1: { speed: 200, spawnRate: 1800, lengthSec: 45, chaseDuration: 5000, oncomingShare: 0.2, maxBlocked: 2, variety: ['cars_tuktuks'], theme: 'city' },
-  2: { speed: 240, spawnRate: 1600, lengthSec: 60, chaseDuration: 4500, oncomingShare: 0.25, maxBlocked: 2, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'market' },
-  3: { speed: 280, spawnRate: 1400, lengthSec: 80, chaseDuration: 4000, oncomingShare: 0.3, maxBlocked: 3, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'school' },
-  4: { speed: 320, spawnRate: 1200, lengthSec: 100, chaseDuration: 3500, oncomingShare: 0.35, maxBlocked: 3, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'flowers' },
-  5: { speed: 360, spawnRate: 1000, lengthSec: 120, chaseDuration: 3000, oncomingShare: 0.4, maxBlocked: 3, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'dusk' }
+  1: { speed: 200, spawnRate: 1800, lengthSec: 65, chaseDuration: 5000, oncomingShare: 0.2, maxBlocked: 2, variety: ['cars_tuktuks'], theme: 'city' },
+  2: { speed: 240, spawnRate: 1600, lengthSec: 80, chaseDuration: 4500, oncomingShare: 0.25, maxBlocked: 2, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'market' },
+  3: { speed: 280, spawnRate: 1400, lengthSec: 100, chaseDuration: 4000, oncomingShare: 0.3, maxBlocked: 3, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'school' },
+  4: { speed: 320, spawnRate: 1200, lengthSec: 120, chaseDuration: 3500, oncomingShare: 0.35, maxBlocked: 3, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'flowers' },
+  5: { speed: 360, spawnRate: 1000, lengthSec: 140, chaseDuration: 3000, oncomingShare: 0.4, maxBlocked: 3, variety: ['cars_tuktuks', 'buses', 'motorcycles'], theme: 'dusk' }
 };
 
 export const HERO_SCALE_TO_LANE = 0.8;
