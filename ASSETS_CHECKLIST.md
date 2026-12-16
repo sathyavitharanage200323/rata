@@ -5,7 +5,7 @@ All files under `assets/audio/` (or `public/assets/audio/`) are currently **miss
 
 | Key | Expected files | Status |
 |-----|----------------|--------|
-| engine_loop | `assets/audio/engine_loop.mp3`, `assets/audio/engine_loop.ogg` | placeholder (missing) |
+| engine_loop | `assets/audio/engine_loop.mp3`, `assets/audio/engine_loop.ogg` | placeholder (missing/invalid) |
 | horn | `assets/audio/horn.mp3`, `assets/audio/horn.ogg` | placeholder (missing) |
 | crash | `assets/audio/crash.mp3`, `assets/audio/crash.ogg` | placeholder (missing) |
 | gang_siren | `assets/audio/gang_siren.mp3`, `assets/audio/gang_siren.ogg` | placeholder (missing) |
@@ -23,4 +23,4 @@ Runtime image checklist is printed by `StoryScene` to the console (see “Loaded
 - Loaded as texture keys `ui_*` via `src/uiIcons.js` (e.g. `ui_play`, `ui_resume`).
 - **Used in UI (queued in LoadingScene / referenced in code):** play, continue, high_score, settings, how_to_play, garage, pause, resume, restart, home, retry, music_on, music_off, sound_on, sound_off, vibration, language, information, help, star_rating, race_flag, back, skip, next_mission, speed_boost, nitro_bar, coin_counter.
 - **Not shipped/queued in build flow (unused):** shield, magnet, repair_tools, fuel_can, extra_life, coin_bonus, stop, forward, gem_counter, lives_counter, location_pin, map, shop, achievement_badge. These are listed for reference but not preloaded in the main flow (and may be optimized/excluded later).
-- Missing or failed icon loads trigger a console warning `[ui_icon] ... - using placeholder (silent)` and a small grey placeholder texture is created.
+- Missing or failed icon loads trigger a console warning `[ui_icon] ... - using placeholder (generated placeholder)` and a small grey placeholder texture is created.

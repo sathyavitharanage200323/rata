@@ -194,7 +194,7 @@ export default class LoadingScene extends Phaser.Scene {
     if (this._done) return;
     const target = this.load && this.load.isLoading() ? this.load.progress : 1;
     this._progressTarget = target;
-    this._progress = Phaser.Math.Lerp(this._progress, target, 0.1);
+    const dt = delta / 1000; this._progress = this._progress + (target - this._progress) * (1 - Math.exp(-2.0 * dt)); if (this._progress < 0) this._progress = 0; if (this._progress > 1) this._progress = 1;
     if (this._progress < 0) this._progress = 0;
     if (this._progress > 1) this._progress = 1;
 
