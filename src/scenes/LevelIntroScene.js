@@ -30,6 +30,19 @@ export default class LevelIntroScene extends Phaser.Scene {
       fontSize: '22px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
     }).setOrigin(0.5).setAlpha(0.8);
 
+    // go function defined BEFORE it is referenced below
+    const go = () => {
+      if (!canSkip) return;
+      canSkip = false;
+      this.cameras.main.fadeOut(300, 0, 0, 0);
+      this.cameras.main.once('camerafadeoutcomplete', () => {
+        this.scene.start('GameScene', { level: this.level });
+      });
+    };
+
+    let canSkip = false;
+    this.time.delayedCall(600, () => { canSkip = true; });
+
     // skip button (optional)
     const skipKey = uiIconKey('skip');
     if (this.textures.exists(skipKey)) {
@@ -40,19 +53,6 @@ export default class LevelIntroScene extends Phaser.Scene {
       skip.on('pointerdown', go);
       this._introSkip = skip;
     }
-
-    let canSkip = false;
-    this.time.delayedCall(600, () => { canSkip = true; });
-
-    // go function must be defined BEFORE it is referenced above (skip.on pointerdown)
-    const go = () => {
-      if (!canSkip) return;
-      canSkip = false;
-      this.cameras.main.fadeOut(300, 0, 0, 0);
-      this.cameras.main.once('camerafadeoutcomplete', () => {
-        this.scene.start('GameScene', { level: this.level });
-      });
-    };
 
     this.scale.on('resize', () => { fit(); if (this._introHint) this._introHint.setPosition(this.scale.width / 2, this.scale.height - 60); if (this._introSkip) this._introSkip.setPosition(this.scale.width - 28, 28); }, this);
     this.events.once('shutdown', () => this.scale.off('resize'));
