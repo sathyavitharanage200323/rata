@@ -47,4 +47,22 @@ This writes optimized copies of `public/assets/*` to `public/assets-optimized/` 
 - Pause: P or Esc (in-game)
 - Mute: M
 - Fullscreen: F (toggle)
-- Debug: `?debug=1` then D/H/L/Q etc. (see in-game behavior)
+- Debug: `?debug=1` then D/H/L/Q/E/X etc., as implemented
+
+## Check (type + smoke)
+
+```bash
+npm run check
+```
+
+This runs two things:
+
+1. **Type check** (`npm run typecheck`): Runs `tsc --noEmit` with `tsconfig.json` that checks all `src/` files against Phaser 3.90 types. Catches non-existent methods, wrong argument counts, and type mismatches. A real bug table is produced (file, old call, fixed call). Zero errors required.
+
+2. **Smoke test** (`npm run smoke`): Starts the Vite dev server with `?debug=1`, automates a full game flow through every scene, and FAILS if there is any `console.error`, uncaught exception, or failed file request (ignoring the 8 known `"[audio] ... generated placeholder"` info lines). Screenshots and console logs are saved to `tests/output/` (added to `.gitignore`).
+
+See `scripts/smoke.mjs` for the full test flow.
+
+### Pre-commit hook
+
+A `.git/hooks/pre-commit` hook runs `npm run typecheck` automatically. A commit with a non-existent Phaser call is refused until typecheck passes.
