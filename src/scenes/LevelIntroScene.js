@@ -1,4 +1,6 @@
-﻿export default class LevelIntroScene extends Phaser.Scene {
+import { uiIconKey } from '../uiIcons.js';
+
+export default class LevelIntroScene extends Phaser.Scene {
   constructor() {
     super('LevelIntroScene');
   }
@@ -19,7 +21,7 @@
       if (!src) return;
       const sMin = Math.min(this.scale.width / src.width, this.scale.height / src.height);
       const sMax = Math.max(this.scale.width / src.width, this.scale.height / src.height);
-      this._introBackdrop.setScale(sMax).setPosition(this.scale.width/2, this.scale.height/2);
+      this._introBackdrop.setScale(sMax).setPosition(this.scale.width / 2, this.scale.height / 2);
       this._introImg.setScale(sMin);
       this._introImg.setPosition(this.scale.width / 2, this.scale.height / 2);
     };
@@ -28,7 +30,18 @@
       fontSize: '22px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
     }).setOrigin(0.5).setAlpha(0.8);
 
-    this.scale.on('resize', () => { fit(); if (this._introHint) this._introHint.setPosition(this.scale.width/2, this.scale.height-60); }, this);
+    // skip button (optional)
+    const skipKey = uiIconKey('skip');
+    if (this.textures.exists(skipKey)) {
+      const skip = this.add.image(this.scale.width - 28, 28, skipKey).setOrigin(1, 0).setDepth(10);
+      const src = this.textures.get(skipKey).getSourceImage();
+      if (src && src.width && src.height) skip.setScale(Math.min(1, 44 / src.height));
+      skip.setInteractive({ useHandCursor: true });
+      skip.on('pointerdown', go);
+      this._introSkip = skip;
+    }
+
+    this.scale.on('resize', () => { fit(); if (this._introHint) this._introHint.setPosition(this.scale.width / 2, this.scale.height - 60); if (this._introSkip) this._introSkip.setPosition(this.scale.width - 28, 28); }, this);
     this.events.once('shutdown', () => this.scale.off('resize'));
 
     let canSkip = false;

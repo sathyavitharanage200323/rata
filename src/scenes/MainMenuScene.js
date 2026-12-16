@@ -1,0 +1,516 @@
+import Phaser from 'phaser';
+import { createBlurredCover } from '../sceneBackground.js';
+import { loadSettings, saveSettings, hasVibration, playUIClick } from '../uiSettings.js';
+import { uiIconKey } from '../uiIcons.js';
+import { roundedRectPath, fitIcon } from '../uiDraw.js';
+
+const FONT_UI = "'Segoe UI', 'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
+const FONT_TITLE = "'Noto Sans Sinhala', 'Iskoola Pota', 'Nirmala UI', 'Segoe UI', sans-serif";
+
+export default class MainMenuScene extends Phaser.Scene {
+  constructor() {
+    super('MainMenuScene');
+  }
+
+  create() {
+    this.settings = loadSettings();
+    this._panel = null;
+    this._panelRebuildTimer = null;
+    this._menuBtns = [];
+    this._focusIndex = 0;
+    this._bgParts = createBlurredCover(this);
+    this._buildTitle();
+    this._buildMenuButtons();
+    this._buildBottomRow();
+    this._buildFullscreen();
+    this._buildTapHint();
+
+    this.scale.on('resize', this._onResize, this);
+    this.events.once('shutdown', () => {
+      this.scale.off('resize', this._onResize, this);
+      if (this._panelRebuildTimer) this._panelRebuildTimer.remove(false);
+      this._closePanel(true);
+      this.tweens.killAll();
+    });
+
+    this._layout();
+
+    this.input.keyboard.on('keydown-UP', () => this._moveFocus(-1));
+    this.input.keyboard.on('keydown-DOWN', () => this._moveFocus(1));
+    this.input.keyboard.on('keydown-ENTER', () => this._activateFocused());
+    this.input.keyboard.on('keydown-ESC', () => { if (this._panel) this._closePanel(); });
+    this.input.keyboard.on('keydown-M', () => this._toggleBothAudio());
+    this.input.keyboard.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
+
+    // Menu music may only start after the first user gesture (browser rule).
+    this.input.once('pointerdown', () => this._unlockAudio());
+    this.input.keyboard.once('keydown', () => this._unlockAudio());
+  }
+
+  // ---------- build ----------
+
+  _buildTitle() {
+    const style = { fontFamily: FONT_TITLE, fontSize: '96px', color: '#ffd54f', fontStyle: 'bold' };
+    this._titleGlow = this.add.text(0, 0, '???', style).setOrigin(0.5).setAlpha(0.4);
+    this._titleGlow.setShadow(0, 0, '#ff8f00', 26, true, true);
+    this._title = this.add.text(0, 0, '???', style).setOrigin(0.5);
+    this._title.setShadow(0, 0, 'rgba(0,0,0,0.95)', 8, true, true);
+    this._subtitle = this.add.text(0, 0, 'RATA', {
+      fontFamily: FONT_UI, fontSize: '26px', color: '#ffffff', letterSpacing: 8
+    }).setOrigin(0.5).setAlpha(0.85);
+    this._subtitle.setShadow(0, 0, 'rgba(0,0,0,0.9)', 5, true, true);
+  }
+
+  _savedLevel() {
+    let v = 1;
+    try { v = parseInt(localStorage.getItem('rata_maxlevel') || '1', 10) || 1; } catch (e) { v = 1; }
+    return Math.max(1, Math.min(5, v));
+  }
+
+  _buildMenuButtons() {
+    const saved = this._savedLevel();
+    const defs = [
+      { id: 'play', icon: 'play', label: 'Play', big: true, action: () => this._go('StoryScene') },
+      { id: 'continue', icon: 'continue', label: 'Continue', visible: saved > 1, action: () => this._go('LevelIntroScene', { level: saved }) },
+      { id: 'high_score', icon: 'high_score', label: 'High Score', action: () => this._openPanel('high_score') },
+      { id: 'how_to_play', icon: 'how_to_play', label: 'How to Play', action: () => this._openPanel('how_to_play') },
+      { id: 'settings', icon: 'settings', label: 'Settings', action: () => this._openPanel('settings') },
+      { id: 'garage', icon: 'garage', label: 'Garage', disabled: true, badge: 'Coming soon' }
+    ];
+    defs.forEach((def) => {
+      if (def.visible === false) return;
+      this._menuBtns.push(this._makeMenuButton(def));
+    });
+    this._setFocus(0);
+  }
+
+  _makeMenuButton(def) {
+    const c = this.add.container(0, 0);
+    const bg = this.add.graphics();
+    const icon = fitIcon(this, uiIconKey(def.icon), 70, 44);
+    const label = this.add.text(0, 0, def.label, {
+      fontFamily: FONT_UI, fontSize: '30px', color: '#ffffff'
+    }).setOrigin(0, 0.5);
+    label.setShadow(0, 0, 'rgba(0,0,0,0.8)', 4, true, true);
+    const badge = def.badge ? this.add.text(0, 0, def.badge, {
+      fontFamily: FONT_UI, fontSize: '16px', color: '#ffcc44'
+    }).setOrigin(1, 0.5) : null;
+    c.add([bg, icon, label]);
+    if (badge) c.add(badge);
+
+    const hit = this.add.rectangle(0, 0, 10, 10, 0xffffff, 0.001);
+    if (!def.disabled) {
+      hit.setInteractive({ useHandCursor: true });
+      hit.on('pointerover', () => this._hoverButton(btn, true));
+      hit.on('pointerout', () => this._hoverButton(btn, false));
+      hit.on('pointerdown', () => this._activateButton(btn));
+    }
+    c.add(hit);
+
+    const btn = { def, c, bg, icon, label, badge, hit, w: 0, h: 0 };
+    if (def.big) {
+      this.tweens.add({ targets: c, scale: { from: 1, to: 1.035 }, duration: 1100, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    }
+    return btn;
+  }
+
+  _hoverButton(btn, over) {
+    if (!btn || btn.def.disabled) return;
+    this.tweens.add({ targets: btn.c, scale: over ? 1.045 : 1, duration: 120, ease: 'Sine.easeOut' });
+    if (over) playUIClick(this);
+  }
+
+  _activateButton(btn) {
+    if (!btn || btn.def.disabled) return;
+    playUIClick(this);
+    this.tweens.add({ targets: btn.c, scale: 0.96, duration: 70, yoyo: true, onComplete: () => btn.c.setScale(1) });
+    if (btn.def.action) btn.def.action();
+  }
+
+  _activateFocused() {
+    if (this._panel) return;
+    const btn = this._menuBtns[this._focusIndex];
+    if (btn) this._activateButton(btn);
+  }
+
+  _moveFocus(dir) {
+    if (this._panel || this._menuBtns.length === 0) return;
+    let i = this._focusIndex;
+    for (let n = 0; n < this._menuBtns.length; n++) {
+      i = (i + dir + this._menuBtns.length) % this._menuBtns.length;
+      if (!this._menuBtns[i].def.disabled) break;
+    }
+    this._setFocus(i);
+  }
+
+  _setFocus(i) {
+    this._focusIndex = i;
+    this._menuBtns.forEach((b, idx) => { b.focused = idx === i; this._drawMenuButton(b); });
+  }
+
+  _drawMenuButton(btn) {
+    const g = btn.bg;
+    g.clear();
+    if (btn.w <= 0 || btn.h <= 0) return;
+    const x = -btn.w / 2, y = -btn.h / 2;
+    const r = 16;
+    const disabled = !!btn.def.disabled;
+    const focused = !!btn.focused && !disabled;
+    g.fillStyle(disabled ? 0x161616 : 0x121212, 0.82);
+    roundedRectPath(g, x, y, btn.w, btn.h, r);
+    g.fillPath();
+    g.lineStyle(focused ? 3 : 2, focused ? 0xffcc44 : 0xffffff, disabled ? 0.18 : (focused ? 1 : 0.38));
+    roundedRectPath(g, x, y, btn.w, btn.h, r);
+    g.strokePath();
+  }
+
+  _buildBottomRow() {
+    this._bottomBtns = [];
+    const defs = [
+      { id: 'music', icon: this.settings.music ? 'music_on' : 'music_off', action: () => this._toggleMusic() },
+      { id: 'sound', icon: this.settings.sfx ? 'sound_on' : 'sound_off', action: () => this._toggleSfx() },
+      { id: 'vibration', icon: 'vibration', action: () => this._toggleVibration(), onlyIf: hasVibration() },
+      { id: 'language', icon: 'language', action: () => this._openPanel('settings') },
+      { id: 'information', icon: 'information', action: () => this._openPanel('information') }
+    ];
+    defs.forEach((def) => {
+      if (def.onlyIf === false) return;
+      const c = this.add.container(0, 0);
+      const circle = this.add.graphics();
+      const icon = fitIcon(this, uiIconKey(def.icon), 34, 34);
+      const hit = this.add.rectangle(0, 0, 64, 64, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+      hit.on('pointerdown', () => { playUIClick(this); if (def.action) def.action(); });
+      c.add([circle, icon, hit]);
+      this._bottomBtns.push({ def, c, circle, icon });
+    });
+  }
+
+  _refreshBottomRow() {
+    const s = loadSettings();
+    this.settings = s;
+    const music = this._bottomBtns.find((b) => b.def.id === 'music');
+    const sound = this._bottomBtns.find((b) => b.def.id === 'sound');
+    if (music) this._setIcon(music.icon, s.music ? 'music_on' : 'music_off', 34, 34);
+    if (sound) this._setIcon(sound.icon, s.sfx ? 'sound_on' : 'sound_off', 34, 34);
+  }
+
+  _setIcon(img, name, maxW, maxH) {
+    const key = uiIconKey(name);
+    if (!this.textures.exists(key)) return;
+    img.setTexture(key);
+    const src = this.textures.get(key).getSourceImage();
+    if (src && src.width && src.height) img.setScale(Math.min(maxW / src.width, maxH / src.height, 1));
+  }
+
+  _toggleMusic() {
+    const s = loadSettings();
+    s.music = !s.music;
+    saveSettings(s);
+    if (!s.music) {
+      try { this.sound.stopByKey('music_main'); } catch (e) { /* ignore */ }
+    } else {
+      this._playMenuMusic();
+    }
+    this._refreshBottomRow();
+  }
+
+  _toggleSfx() {
+    const s = loadSettings();
+    s.sfx = !s.sfx;
+    saveSettings(s);
+    this._refreshBottomRow();
+  }
+
+  _toggleVibration() {
+    if (!hasVibration()) return;
+    const s = loadSettings();
+    s.vibration = !s.vibration;
+    saveSettings(s);
+    if (s.vibration) { try { navigator.vibrate(40); } catch (e) { /* ignore */ } }
+  }
+
+  _toggleBothAudio() {
+    const s = loadSettings();
+    const next = !(s.music || s.sfx);
+    s.music = next; s.sfx = next;
+    saveSettings(s);
+    if (!next) { try { this.sound.stopByKey('music_main'); } catch (e) { /* ignore */ } } else { this._playMenuMusic(); }
+    this._refreshBottomRow();
+  }
+
+  _buildFullscreen() {
+    const c = this.add.container(0, 0);
+    const g = this.add.graphics();
+    g.lineStyle(3, 0xffffff, 0.9);
+    const s = 9, len = 13;
+    g.beginPath(); g.moveTo(-s, -s + len); g.lineTo(-s, -s); g.lineTo(-s + len, -s); g.strokePath();
+    g.beginPath(); g.moveTo(s - len, -s); g.lineTo(s, -s); g.lineTo(s, -s + len); g.strokePath();
+    g.beginPath(); g.moveTo(-s, s - len); g.lineTo(-s, s); g.lineTo(-s + len, s); g.strokePath();
+    g.beginPath(); g.moveTo(s - len, s); g.lineTo(s, s); g.lineTo(s, s - len); g.strokePath();
+    const hit = this.add.rectangle(0, 0, 64, 64, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
+    c.add([g, hit]);
+    this._fullscreenBtn = c;
+  }
+
+  _buildTapHint() {
+    this._tapHint = this.add.text(0, 0, 'Tap to start', {
+      fontFamily: FONT_UI, fontSize: '18px', color: '#ffffff'
+    }).setOrigin(0.5).setAlpha(0.75);
+    this._tapHint.setShadow(0, 0, 'rgba(0,0,0,0.9)', 4, true, true);
+  }
+
+  _unlockAudio() {
+    this._playMenuMusic();
+    if (this._tapHint) this._tapHint.setVisible(false);
+  }
+
+  _playMenuMusic() {
+    const s = loadSettings();
+    if (!s.music) return;
+    if (!this.cache.audio.exists('music_main')) return;
+    if (this.sound.get('music_main')) return;
+    try { this.sound.play('music_main', { loop: true, volume: 0.35 }); } catch (e) { /* ignore */ }
+  }
+
+  _go(sceneKey, data) {
+    this.cameras.main.fadeOut(220, 0, 0, 0);
+    this.cameras.main.once('camerafadeoutcomplete', () => {
+      this.scene.start(sceneKey, data || {});
+    });
+  }
+
+  // ---------- panels ----------
+
+  _openPanel(kind) {
+    if (this._panel) return;
+    playUIClick(this);
+    const w = this.scale.width, h = this.scale.height;
+    const pw = Math.min(560, w - 32);
+    const ph = Math.min(540, h - 80);
+    const px = (w - pw) / 2, py = (h - ph) / 2;
+
+    const c = this.add.container(0, 0).setDepth(100);
+    const backdrop = this.add.rectangle(0, 0, w, h, 0x000000, 0.62).setOrigin(0).setInteractive();
+    const bg = this.add.graphics();
+    bg.fillStyle(0x0e0e0e, 0.97);
+    roundedRectPath(bg, px, py, pw, ph, 20);
+    bg.fillPath();
+    bg.lineStyle(2, 0xffffff, 0.4);
+    roundedRectPath(bg, px, py, pw, ph, 20);
+    bg.strokePath();
+    const titles = { high_score: 'High Score', how_to_play: 'How to Play', settings: 'Settings', information: 'Information' };
+    const title = this.add.text(w / 2, py + 22, titles[kind] || '', {
+      fontFamily: FONT_UI, fontSize: '30px', color: '#ffffff'
+    }).setOrigin(0.5, 0);
+    const back = fitIcon(this, uiIconKey('back'), 38, 30);
+    back.setPosition(px + pw - 44, py + 42);
+    const backHit = this.add.rectangle(px + pw - 44, py + 42, 64, 64, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+    backHit.on('pointerdown', () => this._closePanel());
+    c.add([backdrop, bg, title, back, backHit]);
+
+    const contentX = px + 30;
+    const contentW = pw - 60;
+    let y = py + 86;
+    const added = [];
+    const addText = (txt, style, wrap) => {
+      const t = this.add.text(contentX, y, txt, Object.assign({ fontFamily: FONT_UI, fontSize: '22px', color: '#ffffff' }, style || {}));
+      if (wrap !== false) t.setWordWrapWidth(contentW);
+      c.add(t); added.push(t); y += t.height + 16; return t;
+    };
+    const addRow = (iconName, label, value, onActivate) => {
+      const icon = fitIcon(this, uiIconKey(iconName), 42, 34);
+      icon.setPosition(contentX + 20, y + 16);
+      const text = this.add.text(contentX + 52, y + 16, label, { fontFamily: FONT_UI, fontSize: '22px', color: '#ffffff' }).setOrigin(0, 0.5);
+      const val = this.add.text(contentX + contentW - 10, y + 16, value, { fontFamily: FONT_UI, fontSize: '20px', color: '#ffcc44' }).setOrigin(1, 0.5);
+      c.add([icon, text, val]); added.push(icon, text, val);
+      if (onActivate) {
+        const hit = this.add.rectangle(contentX + contentW / 2, y + 16, contentW, 46, 0xffffff, 0.06).setInteractive({ useHandCursor: true });
+        hit.on('pointerover', () => hit.setFillStyle(0xffffff, 0.12));
+        hit.on('pointerout', () => hit.setFillStyle(0xffffff, 0.06));
+        hit.on('pointerdown', () => { playUIClick(this); onActivate(); });
+        c.addAt(hit, c.length - 4);
+        added.push(hit);
+      }
+      y += 52;
+      return { icon, text, val };
+    };
+
+    if (kind === 'high_score') {
+      let best = '0', maxLevel = '1', completed = false;
+      try {
+        best = localStorage.getItem('rata_best') || '0';
+        maxLevel = localStorage.getItem('rata_maxlevel') || '1';
+        completed = localStorage.getItem('rata_completed') === 'true';
+      } catch (e) { /* ignore */ }
+      addRow('star_rating', 'Best score', best);
+      addRow('star_rating', 'Highest level', maxLevel);
+      if (completed) addRow('race_flag', 'Game completed', 'Yes');
+      addText('Race through the levels and beat your best score!', { fontSize: '18px', color: '#cccccc' });
+    } else if (kind === 'how_to_play') {
+      const helpIcon = fitIcon(this, uiIconKey('help'), 52, 42);
+      helpIcon.setPosition(contentX + 26, y + 20);
+      c.add(helpIcon); added.push(helpIcon);
+      y += 62;
+      addText('Swipe or press the arrow keys to change lanes.', { fontSize: '20px' });
+      addText('Hold Space / W / BOOST to speed up.', { fontSize: '20px' });
+      addText('Hit a vehicle side and the gang starts chasing you.', { fontSize: '20px' });
+      addText('A second side hit or a head-on hit ends the run.', { fontSize: '20px' });
+    } else if (kind === 'settings') {
+      const s0 = loadSettings();
+      const musicRow = addRow(s0.music ? 'music_on' : 'music_off', 'Music', s0.music ? 'On' : 'Off', () => {
+        const s = loadSettings();
+        s.music = !s.music;
+        saveSettings(s);
+        if (!s.music) { try { this.sound.stopByKey('music_main'); } catch (e) { /* ignore */ } } else { this._playMenuMusic(); }
+        this._setIcon(musicRow.icon, s.music ? 'music_on' : 'music_off', 42, 34);
+        musicRow.val.setText(s.music ? 'On' : 'Off');
+        this._refreshBottomRow();
+      });
+      const sfxRow = addRow(s0.sfx ? 'sound_on' : 'sound_off', 'Sound effects', s0.sfx ? 'On' : 'Off', () => {
+        const s = loadSettings();
+        s.sfx = !s.sfx;
+        saveSettings(s);
+        this._setIcon(sfxRow.icon, s.sfx ? 'sound_on' : 'sound_off', 42, 34);
+        sfxRow.val.setText(s.sfx ? 'On' : 'Off');
+        this._refreshBottomRow();
+      });
+      if (hasVibration()) {
+        addRow('vibration', 'Vibration', s0.vibration ? 'On' : 'Off', (e) => {
+          const s = loadSettings();
+          s.vibration = !s.vibration;
+          saveSettings(s);
+          if (s.vibration) { try { navigator.vibrate(40); } catch (err) { /* ignore */ } }
+        });
+      }
+      addText('Language', { fontSize: '22px', color: '#ffffff' }, false);
+      const lang = s0.lang;
+      const mkChip = (code, label, cx) => {
+        const t = this.add.text(cx, y, label, {
+          fontFamily: FONT_UI, fontSize: '20px', color: lang === code ? '#111111' : '#ffffff',
+          backgroundColor: lang === code ? '#ffcc44' : 'rgba(255,255,255,0.12)',
+          padding: { x: 14, y: 8 }
+        }).setInteractive({ useHandCursor: true });
+        t.on('pointerdown', () => {
+          playUIClick(this);
+          let s;
+          try { s = loadSettings(); s.lang = code; saveSettings(s); } catch (e) { /* ignore */ }
+          this._rebuildPanel();
+        });
+        c.add(t); added.push(t);
+        return t;
+      };
+      mkChip('en', 'English', contentX);
+      mkChip('si', '?????', contentX + 150);
+      y += 48;
+      if (lang === 'si') addText('Sinhala text will be added in a later update.', { fontSize: '16px', color: '#aaaaaa' });
+    } else if (kind === 'information') {
+      addText('Rata (Tuk-Tuk Escape)', { fontSize: '26px', color: '#ffd54f' });
+      addText('Version 0.1.0', { fontSize: '18px', color: '#cccccc' });
+      addText('A Sri Lankan tuk-tuk arcade escape game built with Phaser 3.', { fontSize: '18px' });
+      addText('Credits: Sri Lankan traffic and tuk-tuk sprite packs by the original artists. See CREDITS.md for the full list.', { fontSize: '18px', color: '#cccccc' });
+      addText('Made with ? for Sri Lanka.', { fontSize: '18px', color: '#cccccc' });
+    }
+
+    this._panel = { kind, c, added, backdrop };
+  }
+
+  _rebuildPanel() {
+    if (!this._panel) return;
+    const kind = this._panel.kind;
+    this._closePanel(true);
+    this._openPanel(kind);
+  }
+
+  _closePanel(immediate) {
+    if (!this._panel) return;
+    const p = this._panel;
+    this._panel = null;
+    p.c.destroy(true);
+  }
+
+  // ---------- layout ----------
+
+  _onResize() {
+    this._layout();
+    if (this._panel) {
+      if (this._panelRebuildTimer) this._panelRebuildTimer.remove(false);
+      this._panelRebuildTimer = this.time.delayedCall(150, () => this._rebuildPanel());
+    }
+  }
+
+  _layout() {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const landscapeShort = h < 560 && w > h;
+
+    if (this._bgParts) {
+      const { bg, dark, size } = this._bgParts;
+      const s = Math.max(w / size.w, h / size.h);
+      bg.setScale(s).setPosition(0, 0);
+      dark.setSize(w, h).setPosition(w / 2, h / 2);
+    }
+
+    const titleSize = landscapeShort ? 46 : Math.max(48, Math.min(110, Math.round(h * 0.1)));
+    this._title.setFontSize(titleSize).setPosition(w / 2, landscapeShort ? 46 : h * 0.12);
+    this._titleGlow.setFontSize(titleSize).setPosition(w / 2, landscapeShort ? 46 : h * 0.12);
+    this._subtitle.setFontSize(Math.max(14, Math.round(titleSize * 0.28))).setPosition(w / 2, (landscapeShort ? 46 : h * 0.12) + titleSize * 0.62);
+
+    const n = this._menuBtns.length;
+    if (landscapeShort) {
+      const colW = Math.min(320, (w - 3 * 16) / 2);
+      const gapX = 12;
+      const rowH = 64;
+      const gapY = 8;
+      const startY = 92;
+      this._menuBtns.forEach((b, i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const x = w / 2 + (col === 0 ? -(colW / 2 + gapX / 2) : (colW / 2 + gapX / 2));
+        b.w = colW; b.h = rowH;
+        b.c.setPosition(x, startY + row * (rowH + gapY) + rowH / 2).setScale(1);
+        b.icon.setPosition(-colW / 2 + 32, 0);
+        b.label.setPosition(-colW / 2 + 60, 0).setFontSize(20);
+        if (b.badge) b.badge.setPosition(colW / 2 - 10, 0).setFontSize(12);
+        b.hit.setSize(colW, rowH);
+        this._setIcon(b.icon, b.def.icon, 40, 30);
+        this._drawMenuButton(b);
+      });
+    } else {
+      const btnW = Math.min(440, w * 0.84);
+      const baseH = Math.max(64, Math.min(84, h * 0.085));
+      const gap = 10;
+      let y = Math.max(h * 0.26, (landscapeShort ? 46 : h * 0.12) + titleSize + 60);
+      this._menuBtns.forEach((b) => {
+        const bh = b.def.big ? baseH * 1.15 : baseH;
+        b.w = btnW; b.h = bh;
+        b.c.setPosition(w / 2, y + bh / 2).setScale(1);
+        b.icon.setPosition(-btnW / 2 + 40, 0);
+        b.label.setPosition(-btnW / 2 + 76, 0).setFontSize(b.def.big ? 34 : 28);
+        if (b.badge) b.badge.setPosition(btnW / 2 - 12, 0).setFontSize(16);
+        b.hit.setSize(btnW, bh);
+        this._setIcon(b.icon, b.def.icon, 48, 34);
+        this._drawMenuButton(b);
+        y += bh + gap;
+      });
+    }
+
+    const bottomY = h - (landscapeShort ? 34 : 48);
+    const count = this._bottomBtns.length;
+    const stepRaw = Math.min(84, (w - 40) / Math.max(1, count));
+    const step = Math.max(64, stepRaw);
+    this._bottomBtns.forEach((b, i) => {
+      const x = w / 2 + (i - (count - 1) / 2) * step;
+      b.c.setPosition(x, bottomY);
+      b.circle.clear();
+      b.circle.fillStyle(0x111111, 0.75);
+      b.circle.fillCircle(0, 0, 28);
+      b.circle.lineStyle(2, 0xffffff, 0.35);
+      b.circle.strokeCircle(0, 0, 28);
+      b.icon.setPosition(0, 0);
+    });
+
+    if (this._fullscreenBtn) this._fullscreenBtn.setPosition(w - 44, 44);
+    if (this._tapHint) this._tapHint.setPosition(w / 2, bottomY - 44);
+  }
+}

@@ -1,4 +1,6 @@
-﻿export default class EndingScene extends Phaser.Scene {
+import { loadSettings, toggleMusicAndSfx } from '../uiSettings.js';
+
+export default class EndingScene extends Phaser.Scene {
   constructor() {
     super('EndingScene');
   }
@@ -51,7 +53,7 @@
         if (src) {
           const sMin = Math.min(w / src.width, h / src.height);
           const sMax = Math.max(w / src.width, h / src.height);
-          if (this._endBackdrop) this._endBackdrop.setScale(sMax).setPosition(w/2, h/2);
+          if (this._endBackdrop) this._endBackdrop.setScale(sMax).setPosition(w / 2, h / 2);
           this._endImg.setScale(sMin);
         }
       }
@@ -93,7 +95,7 @@
         this._endBtns.push({ btn, txt });
       };
       makeBtn('Play Again', y1, () => this.scene.start('LevelIntroScene', { level: 1 }));
-      makeBtn('Menu', y2, () => this.scene.start('LevelIntroScene', { level: 1 }));
+      makeBtn('Menu', y2, () => this.scene.start('MainMenuScene'));
       this.time.delayedCall(600, () => { canClick.v = true; });
     };
 
@@ -113,9 +115,9 @@
     this.input.keyboard.once('keydown-SPACE', skipToEnd);
     this.input.keyboard.once('keydown-ENTER', () => { if (canClick.v) this.scene.start('LevelIntroScene', { level: 1 }); });
     this.input.keyboard.on('keydown-R', () => { if (canClick.v) this.scene.start('LevelIntroScene', { level: 1 }); });
-    this.input.keyboard.on('keydown-M', () => { try { const m = localStorage.getItem('rata_muted') === '1'; localStorage.setItem('rata_muted', m ? '0' : '1'); } catch (e) {} });
+    this.input.keyboard.on('keydown-M', () => { toggleMusicAndSfx(); const s = loadSettings(); if (this.sound) this.sound.mute = !(s.music && s.sfx); });
     this.input.keyboard.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
-    this.input.keyboard.on('keydown-ESC', () => { if (canClick.v) this.scene.start('LevelIntroScene', { level: 1 }); });
+    this.input.keyboard.on('keydown-ESC', () => { if (canClick.v) this.scene.start('MainMenuScene'); });
 
     this.scale.on('resize', layoutEndUI, this);
     this.events.once('shutdown', () => this.scale.off('resize', layoutEndUI, this));

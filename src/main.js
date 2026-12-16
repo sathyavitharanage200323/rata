@@ -1,6 +1,8 @@
-﻿import Phaser from 'phaser';
+import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './config.js';
 import BootScene from './scenes/BootScene.js';
+import LoadingScene from './scenes/LoadingScene.js';
+import MainMenuScene from './scenes/MainMenuScene.js';
 import StoryScene from './scenes/StoryScene.js';
 import LevelIntroScene from './scenes/LevelIntroScene.js';
 import GameScene from './scenes/GameScene.js';
@@ -18,7 +20,7 @@ const config = {
     autoCenter: Phaser.Scale.NO_CENTER,
     expandParent: false
   },
-  scene: [BootScene, StoryScene, LevelIntroScene, GameScene, GameOverScene, EndingScene]
+  scene: [BootScene, LoadingScene, MainMenuScene, StoryScene, LevelIntroScene, GameScene, GameOverScene, EndingScene]
 };
 
 const game = new Phaser.Game(config);
@@ -48,13 +50,13 @@ document.addEventListener('webkitfullscreenchange', refreshScale);
 
 window.__rataToggleFullscreen = function () {
   const de = document.documentElement;
-  const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+  const isFs = de.fullscreenElement || de.webkitFullscreenElement;
   if (!isFs) {
     const req = de.requestFullscreen || de.webkitRequestFullscreen;
     if (req) req.call(de).catch(() => {});
   } else {
-    const exit = document.exitFullscreen || document.webkitExitFullscreen;
-    if (exit) exit.call(document).catch(() => {});
+    const exit = de.exitFullscreen || de.webkitExitFullscreen;
+    if (exit) exit.call(de).catch(() => {});
   }
   setTimeout(refreshScale, 150);
 };

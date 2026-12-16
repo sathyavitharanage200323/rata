@@ -7,6 +7,8 @@
   CRASH_SPIN_DEG, CRASH_SPIN_MS, CRASH_WHITE_MS, CRASH_TOTAL_WAIT_MS, CRASH_FADE_MS,
   ANIMATION_QUALITY, HERO_BOUNCE_AMP, HERO_BOUNCE_BASE_HZ, DUST_MAX_PARTICLES
 } from '../config.js';
+import { loadSettings, saveSettings, toggleMusicAndSfx, vibrate } from '../uiSettings.js';
+import { uiIconKey } from '../uiIcons.js';
 import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
@@ -41,7 +43,9 @@ export default class GameScene extends Phaser.Scene {
     this._animQuality = ANIMATION_QUALITY || 'high';
     this._debugMode = new URLSearchParams(window.location.search).get('debug') === '1';
     this._paused = false;
-    try { this._muted = localStorage.getItem('rata_muted') === '1'; } catch(e) { this._muted = false; }
+    const _s = loadSettings();
+    this._muted = !(_s.music || _s.sfx);
+    this._musicOn = _s.music; this._sfxOn = _s.sfx;
   }
 
   create() {
@@ -104,6 +108,9 @@ export default class GameScene extends Phaser.Scene {
     this.escapedText = this.add.text(this.scale.width / 2, this.scale.height / 2 - 80, '', { fontSize: '34px', color: '#44ff44', stroke: '#000000', strokeThickness: 6 }).setOrigin(0.5).setDepth(300).setVisible(false);
     this.levelBanner = this.add.text(this.scale.width / 2, 120, `LEVEL ${this.level}`, { fontSize: '40px', color: '#ffffff', stroke: '#000000', strokeThickness: 6 }).setOrigin(0.5).setDepth(300).setAlpha(0);
     this.levelCompleteText = this.add.text(this.scale.width / 2, this.scale.height / 2, '', { fontSize: '30px', color: '#ffff66', stroke: '#000000', strokeThickness: 6, align: 'center', wordWrap: { width: this.scale.width - 40 } }).setOrigin(0.5).setDepth(300).setVisible(false);
+    const coinKey = uiIconKey('coin_counter');
+    this._coinIcon = null;
+    if (this.textures.exists(coinKey)) { this._coinIcon = this.add.image(this.scale.width - 12 - 36, 18, coinKey).setOrigin(1, 0.5).setDepth(300); const src = this.textures.get(coinKey).getSourceImage(); if (src && src.width && src.height) this._coinIcon.setScale(Math.min(1, 28 / src.height)); }
     this.scoreText = this.add.text(this.scale.width - 12, 12, 'Score: 0', { fontSize: '20px', color: '#ffffff', stroke: '#000000', strokeThickness: 4 }).setOrigin(1, 0).setDepth(300);
     this.debugText = this.add.text(12, 12, '', { fontSize: '11px', color: '#ffffff', backgroundColor: 'rgba(0,0,0,0.55)', padding: { x: 6, y: 4 } }).setDepth(100).setVisible(this._debugMode);
 
@@ -211,6 +218,7 @@ export default class GameScene extends Phaser.Scene {
         }
       }
     }
+    if (this._coinIcon) this._coinIcon.setPosition(w - 12 - 36, 18);
     if (this.scoreText) this.scoreText.setPosition(w - 12, 12);
     if (this.chaseText) this.chaseText.setPosition(w / 2, 160).setWordWrapWidth(w - 40);
     if (this.escapedText) this.escapedText.setPosition(w / 2, h / 2 - 80);
@@ -305,6 +313,7 @@ export default class GameScene extends Phaser.Scene {
     this._score += ESCAPE_BONUS; this.scoreText.setText(`Score: ${this._score}`);
     try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
     this._playSfx('escaped');
+    try { vibrate(60); } catch (e) {}
     this.escapedText.setText(`ESCAPED! +${ESCAPE_BONUS}`).setVisible(true);
     this.time.delayedCall(1000, () => this.escapedText.setVisible(false));
   }
@@ -325,13 +334,24 @@ export default class GameScene extends Phaser.Scene {
     this._levelComplete = true; this._frozen = true;
     if (this._spawnTimer) this._spawnTimer.paused = true;
     this.chaseSM.setGameOver();
-    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch (e) {}
     this._playSfx('level_complete');
     this.gangGroup.forEach((g) => g.setVisible(false));
     if (this.dustEmitter) this.dustEmitter.stop();
-    this._score += LEVEL_COMPLETE_BONUS; this.scoreText.setText(`Score: ${this._score}`);
-    this.levelCompleteText.setText(`LEVEL ${this.level} COMPLETE!\n+${LEVEL_COMPLETE_BONUS}\nScore: ${this._score}`).setVisible(true);
-    this.time.delayedCall(2000, () => { if (this.level >= 5) this.scene.start('EndingScene', { finalScore: this._score }); else this.scene.start('LevelIntroScene', { level: this.level + 1 }); });
+    this._score += LEVEL_COMPLETE_BONUS; this.scoreText.setText('Score: ' + this._score);
+    this.levelCompleteText.setText('LEVEL ' + this.level + ' COMPLETE!\n+' + LEVEL_COMPLETE_BONUS + '\nScore: ' + this._score).setVisible(true);
+    const nextK = uiIconKey('next_mission');
+    if (this.textures.exists(nextK)) {
+      const nx = this.add.image(this.scale.width / 2, this.scale.height / 2 + 120, nextK).setDepth(400).setInteractive({ useHandCursor: true });
+      const s = this.textures.get(nextK).getSourceImage();
+      if (s && s.width && s.height) nx.setScale(Math.min(1, 220 / s.width));
+      nx.on('pointerdown', () => { if (this._levelCompleteTimer) { this._levelCompleteTimer.remove(false); this._levelCompleteTimer = null; } nx.destroy(); this._goNextLevel(); });
+    }
+    this._levelCompleteTimer = this.time.delayedCall(2000, () => { this._goNextLevel(); });
+  }
+  _goNextLevel() {
+    if (this.level >= 5) this.scene.start('EndingScene', { finalScore: this._score });
+    else this.scene.start('LevelIntroScene', { level: this.level + 1 });
   }
   _createShadowTexture() {
     if (this.textures.exists('shadow_soft')) return;
@@ -581,7 +601,7 @@ export default class GameScene extends Phaser.Scene {
 
     if (!this._frozen && !this._levelComplete && time >= this._hitCooldownUntil) {
       const heroRect = getHeroHitbox(this.hero);
-      for (const v of active) { if (this._seenVehicles.has(v._hitId)) continue; const vRect = getVehicleHitbox(v); const hitType = classifyHit(heroRect, vRect, this._tweening); if (hitType) { this._seenVehicles.add(v._hitId); this._hitCooldownUntil = time + HIT_COOLDOWN_MS; this._lastHitType = hitType; if (hitType === 'HEAD_ON') { this._headOnCount++; this._triggerGameOver('HEAD_ON'); } else { this._sideCount++; const st = this.chaseSM.getState(); if (st === CHASE_STATES.NORMAL && this.chaseSM.getGraceLeft() <= 0) this._startChase(); else if (st === CHASE_STATES.CHASED) this._triggerGameOver('SECOND_SIDE_HIT'); } break; } }
+      for (const v of active) { if (this._seenVehicles.has(v._hitId)) continue; const vRect = getVehicleHitbox(v); const hitType = classifyHit(heroRect, vRect, this._tweening); if (hitType) { this._seenVehicles.add(v._hitId); this._hitCooldownUntil = time + HIT_COOLDOWN_MS; this._lastHitType = hitType; if (hitType === 'HEAD_ON') { try { vibrate(120); } catch (e) {} this._headOnCount++; this._triggerGameOver('HEAD_ON'); } else { try { vibrate(40); } catch (e) {} this._sideCount++; const st = this.chaseSM.getState(); if (st === CHASE_STATES.NORMAL && this.chaseSM.getGraceLeft() <= 0) this._startChase(); else if (st === CHASE_STATES.CHASED) this._triggerGameOver('SECOND_SIDE_HIT'); } break; } }
     }
     const heroRectNow = getHeroHitbox(this.hero);
     active.forEach((v) => { if (!this._seenVehicles.has(v._hitId)) return; const vr = getVehicleHitbox(v); const ox = Math.max(0, Math.min(heroRectNow.right, vr.right) - Math.max(heroRectNow.left, vr.left)); const oy = Math.max(0, Math.min(heroRectNow.bottom, vr.bottom) - Math.max(heroRectNow.top, vr.top)); if (ox <= 0 || oy <= 0) this._seenVehicles.delete(v._hitId); });
@@ -602,8 +622,10 @@ export default class GameScene extends Phaser.Scene {
     }
   }
   _toggleMute() {
-    this._muted = !this._muted;
-    try { localStorage.setItem('rata_muted', this._muted ? '1' : '0'); } catch(e) {}
+    toggleMusicAndSfx();
+    const st = loadSettings();
+    this._muted = !(st.music || st.sfx);
+    this._musicOn = st.music; this._sfxOn = st.sfx;
     if (this.sound) this.sound.mute = this._muted;
   }
   _togglePause() {
@@ -613,16 +635,30 @@ export default class GameScene extends Phaser.Scene {
   }
   _showPauseOverlay() {
     if (this._pauseOverlay) return;
-    this._pauseOverlay = this.add.container(0,0).setDepth(500);
-    const bg = this.add.rectangle(this.scale.width/2,this.scale.height/2,this.scale.width,this.scale.height,0x000000,0.6);
-    const t = this.add.text(this.scale.width/2,this.scale.height/2-80,'PAUSED',{fontSize:'48px',color:'#fff',stroke:'#000',strokeThickness:6}).setOrigin(0.5);
-    const resumeBtn = this.add.text(this.scale.width/2,this.scale.height/2,'Tap to Resume (P/Esc)',{fontSize:'20px',color:'#ff0'}).setOrigin(0.5).setInteractive({useHandCursor:true});
-    resumeBtn.on('pointerdown',()=>this._togglePause());
-    const muteTxt = this.add.text(this.scale.width/2,this.scale.height/2+50,'Mute: '+(this._muted?'ON':'OFF')+' (M)',{fontSize:'18px',color:'#ccc'}).setOrigin(0.5).setInteractive({useHandCursor:true});
-    muteTxt.on('pointerdown',()=>{this._toggleMute();muteTxt.setText('Mute: '+(this._muted?'ON':'OFF')+' (M)');});
-    this._pauseOverlay.add([bg,t,resumeBtn,muteTxt]);
+    this._pauseOverlay = this.add.container(0, 0).setDepth(500);
+    const w = this.scale.width, h = this.scale.height;
+    const bg = this.add.rectangle(w / 2, h / 2, w, h, 0x000000, 0.6);
+    const t = this.add.text(w / 2, h / 2 - 140, 'PAUSED', { fontSize: '48px', color: '#fff', stroke: '#000', strokeThickness: 6 }).setOrigin(0.5);
+    this._pauseOverlay.add([bg, t]);
+
+    const mkBtn = (iconKey, label, yOff, cb) => {
+      const icon = this.add.image(w / 2 - 80, h / 2 + yOff, iconKey).setOrigin(0, 0.5);
+      const txt = this.add.text(w / 2 - 30, h / 2 + yOff, label, { fontSize: '24px', color: '#ffffff' }).setOrigin(0, 0.5);
+      const hit = this.add.rectangle(w / 2, h / 2 + yOff, Math.min(320, w * 0.8), 64, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+      hit.on('pointerdown', cb);
+      this._pauseOverlay.add([icon, txt, hit]);
+    };
+    const resumeK = uiIconKey('resume');
+    const restartK = uiIconKey('restart');
+    const homeK = uiIconKey('home');
+    if (this.textures.exists(resumeK)) mkBtn(resumeK, 'Resume', 0, () => this._togglePause());
+    else { const b = this.add.text(w / 2, h / 2, 'Resume (P/Esc)', { fontSize: '24px', color: '#ffdd44' }).setOrigin(0.5).setInteractive({ useHandCursor: true }); b.on('pointerdown', () => this._togglePause()); this._pauseOverlay.add(b); }
+    if (this.textures.exists(restartK)) mkBtn(restartK, 'Restart Level', 80, () => { this._hidePauseOverlay(); this.scene.start('LevelIntroScene', { level: this.level }); });
+    else { const b = this.add.text(w / 2, h / 2 + 80, 'Restart Level', { fontSize: '24px', color: '#fff' }).setOrigin(0.5).setInteractive({ useHandCursor: true }); b.on('pointerdown', () => { this._hidePauseOverlay(); this.scene.start('LevelIntroScene', { level: this.level }); }); this._pauseOverlay.add(b); }
+    if (this.textures.exists(homeK)) mkBtn(homeK, 'Menu', 160, () => { this._hidePauseOverlay(); this.scene.start('MainMenuScene'); });
+    else { const b = this.add.text(w / 2, h / 2 + 160, 'Menu', { fontSize: '24px', color: '#fff' }).setOrigin(0.5).setInteractive({ useHandCursor: true }); b.on('pointerdown', () => { this._hidePauseOverlay(); this.scene.start('MainMenuScene'); }); this._pauseOverlay.add(b); }
   }
-  _hidePauseOverlay() { if(this._pauseOverlay){this._pauseOverlay.destroy();this._pauseOverlay=null;} }
+  _hidePauseOverlay() { if (this._pauseOverlay) { this._pauseOverlay.destroy(); this._pauseOverlay = null; } }
   _playSfx(key, opts = {}) {
     try {
       if (this._muted) return;

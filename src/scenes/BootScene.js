@@ -1,4 +1,4 @@
-﻿import { AUDIO_KEYS } from '../config.js';
+import { AUDIO_KEYS } from '../config.js';
 import { probeAudioAssets } from '../audioAssets.js';
 
 export default class BootScene extends Phaser.Scene {
@@ -7,41 +7,9 @@ export default class BootScene extends Phaser.Scene {
   }
 
   preload() {
-    const width = this.scale.width;
-    const height = this.scale.height;
-
-    const barWidth = Math.min(420, width - 40);
-    const barHeight = 18;
-    const barX = (width - barWidth) / 2;
-    const barY = height / 2 + 8;
-
-    const progressBox = this.add.graphics();
-    const progressBar = this.add.graphics();
-    progressBox.fillStyle(0x222222, 0.9);
-    progressBox.fillRect(barX - 3, barY - 3, barWidth + 6, barHeight + 6);
-
-    const percentText = this.add.text(width / 2, barY - 22, '0%', {
-      fontSize: '20px',
-      color: '#ffffff'
-    }).setOrigin(0.5, 0.5);
-
-    this.load.on('progress', (value) => {
-      const pct = Math.round(value * 100);
-      percentText.setText(`${pct}%`);
-      progressBar.clear();
-      progressBar.fillStyle(0x4caf50, 1);
-      progressBar.fillRect(barX, barY, barWidth * value, barHeight);
-    });
-
-    this.load.on('complete', () => {
-      progressBar.destroy();
-      progressBox.destroy();
-      percentText.destroy();
-    });
-
-    this.load.image('sence1', 'assets/sence 1.png');
-    this.load.image('sence2', 'assets/sence 2.png');
-    this.load.image('sence3', 'assets/sence 3.png');
+    // BootScene only loads the loading image; the icon set and the rest of
+    // the assets are loaded by the scenes that use them.
+    this.load.image('loading', 'assets/loading.png');
   }
 
   create() {
@@ -55,6 +23,6 @@ export default class BootScene extends Phaser.Scene {
         });
       })
       .catch(() => { this.registry.set('audioAssets', {}); })
-      .finally(() => this.scene.start('StoryScene'));
+      .finally(() => this.scene.start('LoadingScene'));
   }
 }

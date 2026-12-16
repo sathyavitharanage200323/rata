@@ -18,3 +18,9 @@ To use real audio: add valid audio files at those paths (do not rename keys). Th
 
 ## Images
 Runtime image checklist is printed by `StoryScene` to the console (see “Loaded image sizes” table). Run `npm run dev`, go through StoryScene once, then copy from console if you want to persist it here.
+
+## UI Icons (rata_game_ui_icon_pack)
+- Loaded as texture keys `ui_*` via `src/uiIcons.js` (e.g. `ui_play`, `ui_resume`).
+- **Used in UI (queued in LoadingScene / referenced in code):** play, continue, high_score, settings, how_to_play, garage, pause, resume, restart, home, retry, music_on, music_off, sound_on, sound_off, vibration, language, information, help, star_rating, race_flag, back, skip, next_mission, speed_boost, nitro_bar, coin_counter.
+- **Not shipped/queued in build flow (unused):** shield, magnet, repair_tools, fuel_can, extra_life, coin_bonus, stop, forward, gem_counter, lives_counter, location_pin, map, shop, achievement_badge. These are listed for reference but not preloaded in the main flow (and may be optimized/excluded later).
+- Missing or failed icon loads trigger a console warning `[ui_icon] ... - using placeholder (silent)` and a small grey placeholder texture is created.

@@ -1,4 +1,6 @@
-﻿export default class GameOverScene extends Phaser.Scene {
+import { loadSettings, toggleMusicAndSfx } from '../uiSettings.js';
+
+export default class GameOverScene extends Phaser.Scene {
   constructor() {
     super('GameOverScene');
   }
@@ -19,7 +21,7 @@
       if (!src) return;
       const sMin = Math.min(this.scale.width / src.width, this.scale.height / src.height);
       const sMax = Math.max(this.scale.width / src.width, this.scale.height / src.height);
-      this._goBackdrop.setScale(sMax).setPosition(this.scale.width/2, this.scale.height/2);
+      this._goBackdrop.setScale(sMax).setPosition(this.scale.width / 2, this.scale.height / 2);
       this._goImg.setScale(sMin);
       this._goImg.setPosition(this.scale.width / 2, this.scale.height / 2);
     };
@@ -67,21 +69,21 @@
       this._goBtns.push({ btn, txt, yOff });
     };
     makeBtn('Retry', 230, () => this.scene.start('LevelIntroScene', { level: this.level }));
-    makeBtn('Menu', 310, () => this.scene.start('LevelIntroScene', { level: 1 }));
+    makeBtn('Menu', 310, () => this.scene.start('MainMenuScene'));
 
     this._layoutGoUI = () => {
       const w = this.scale.width, h = this.scale.height;
       fitGo();
       const py = h * panelYBase;
-      if (this._goScoreTxt) { this._goScoreTxt.setPosition(w/2, py); }
-      if (this._goBestTxt) { this._goBestTxt.setPosition(w/2, py + 50); }
-      if (this._goNewBestTxt) { this._goNewBestTxt.setPosition(w/2, py + 95); }
-      if (this._goCauseTxt) { this._goCauseTxt.setPosition(w/2, py + 140); }
+      if (this._goScoreTxt) { this._goScoreTxt.setPosition(w / 2, py); }
+      if (this._goBestTxt) { this._goBestTxt.setPosition(w / 2, py + 50); }
+      if (this._goNewBestTxt) { this._goNewBestTxt.setPosition(w / 2, py + 95); }
+      if (this._goCauseTxt) { this._goCauseTxt.setPosition(w / 2, py + 140); }
       this._goBtns.forEach(({ btn, txt, yOff }) => {
         const y = py + yOff;
-        btn.setPosition(w/2, y);
+        btn.setPosition(w / 2, y);
         btn.setSize(Math.min(280, w * 0.7), 64);
-        txt.setPosition(w/2, y);
+        txt.setPosition(w / 2, y);
       });
     };
     this.scale.on('resize', this._layoutGoUI, this);
@@ -89,9 +91,8 @@
 
     this.input.keyboard.on('keydown-R', () => { if (this._goCanClick?.v) this.scene.start('LevelIntroScene', { level: this.level }); });
     this.input.keyboard.on('keydown-ENTER', () => { if (this._goCanClick?.v) this.scene.start('LevelIntroScene', { level: this.level }); });
-    this.input.keyboard.on('keydown-M', () => { try { const m = localStorage.getItem('rata_muted') === '1'; localStorage.setItem('rata_muted', m ? '0' : '1'); } catch(e) {} });
+    this.input.keyboard.on('keydown-M', () => { toggleMusicAndSfx(); const s = loadSettings(); if (this.sound) this.sound.mute = !(s.music && s.sfx); });
     this.input.keyboard.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
-    this.input.keyboard.on('keydown-ESC', () => { if (this._goCanClick?.v) this.scene.start('LevelIntroScene', { level: 1 }); });
+    this.input.keyboard.on('keydown-ESC', () => { if (this._goCanClick?.v) this.scene.start('MainMenuScene'); });
   }
 }
-
