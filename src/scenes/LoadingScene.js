@@ -190,7 +190,7 @@ export default class LoadingScene extends Phaser.Scene {
     if (this._pctText) this._pctText.setPosition(w / 2, this._barY - 26);
   }
 
-  update() {
+  update(time, delta) {
     if (this._done) return;
     const target = this.load && this.load.isLoading() ? this.load.progress : 1;
     this._progressTarget = target;
