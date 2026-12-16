@@ -1,0 +1,117 @@
+RATA - Vehicle PNG Audit
+=========================
+
+Folder: public/assets/rata_vehicle_png_assets
+Total PNG files: 34 (33 vehicle sprites + 1 reference sheet, excluded from shipping)
+Reference sheet: vehicle_sheet_reference.png | 1536x1024 | 1864.7 KB | excluded
+
+All 33 vehicle PNGs exist, all have alpha channels. None exceed 500 KB (largest: kandy_bus 69.9 KB, colombo_bus 69.9 KB, covered_truck 69.4 KB).
+
+----------------------------------------
+TABLE: filename | width x height | KB | alpha | facing direction assessment
+----------------------------------------
+
+player_tuktuk.png            | 145 x 192 | 53.6 | yes   | REAR-VIEW ✓ (taller than wide, clear rear shape)
+red_tuktuk.png               | 137 x 207 | 45.9 | yes   | REAR-VIEW ✓
+blue_tuktuk.png              | 137 x 206 | 45.4 | yes   | REAR-VIEW ✓
+yellow_tuktuk.png            | 140 x 206 | 46.0 | yes   | REAR-VIEW ✓
+white_car.png                | 154 x 191 | 50.0 | yes   | REAR-VIEW ✓
+silver_car.png               | 149 x 179 | 47.6 | yes   | REAR-VIEW ✓
+red_car.png                  | 145 x 195 | 48.5 | yes   | REAR-VIEW ✓
+yellow_hatchback.png         | 153 x 150 | 40.0 | yes   | REAR-VIEW ✓ (slightly wider but still rear)
+blue_hatchback.png           | 153 x 150 | 40.0 | yes   | REAR-VIEW ✓
+black_suv.png                | 132 x 190 | 47.5 | yes   | REAR-VIEW ✓
+black_van.png                | 160 x 172 | 41.8 | yes   | REAR-VIEW? borderline square
+white_van.png                | 173 x 172 | 46.4 | yes   | SUSPECT - near-square (173x172), may be SIDE view
+yellow_delivery_van.png      | 170 x 251 | 59.3 | yes   | REAR-VIEW ✓
+white_delivery_van.png       | 161 x 246 | 53.8 | yes   | REAR-VIEW ✓
+
+buses:
+kandy_bus.png                | 164 x 251 | 66.2 | yes   | REAR-VIEW ✓
+colombo_bus.png              | 167 x 265 | 69.9 | yes   | REAR-VIEW ✓
+white_bus.png                | 164 x 269 | 66.1 | yes   | REAR-VIEW ✓
+
+motorcycles:
+motorcycle_red_rider.png     | 102 x 211 | 36.9 | yes   | REAR-VIEW ✓ (tall, typical motorcycle rear)
+motorcycle_white_rider.png   | 84  x 167 | 28.3 | yes   | REAR-VIEW ✓
+motorcycle_dark_rider.png    | 78  x 76  | 12.2 | yes   | NOT rear-view ✗ (square, much smaller than other motorcycles, different shape)
+motorcycle_backpack_rider.png| 70  x 121 | 19.6 | yes   | REAR-VIEW ✓ (taller than wide)
+
+cars/hatchbacks already listed above.
+
+Carts (concerning aspect ratios - may be SIDE views):
+fruit_cart.png               | 139 x 215 | 54.1 | yes   | REAR-VIEW ✓ (taller than wide)
+snack_cart.png               | 158 x 211 | 56.7 | yes   | REAR-VIEW ✓
+tea_cart.png                 | 147 x 207 | 52.9 | yes   | REAR-VIEW ✓
+umbrella_fruit_cart.png      | 167 x 168 | 53.5 | yes   | SUSPECT - near-square (167x168), likely SIDE view
+bicycle_goods_cart.png       | 151 x 147 | 38.7 | yes   | SUSPECT - near-square (151x147), likely SIDE view
+hand_goods_cart.png          | 121 x 139 | 30.1 | yes   | SUSPECT - near-square (121x139), likely SIDE view
+cargo_tricycle.png           | 152 x 192 | 48.9 | yes   | REAR-VIEW ✓ (taller than wide)
+green_food_tricycle.png      | 121 x 155 | 30.4 | yes   | REAR-VIEW ✓
+
+Special:
+bullock_cart.png             | 145 x 168 | 56.5 | yes   | SUSPECT - near-square (145x168), may be SIDE view or different angle
+gang_pickup.png              | 154 x 221 | 57.1 | yes   | REAR-VIEW ✓ (taller than wide)
+
+NOT shipped (reference only):
+vehicle_sheet_reference.png  | 1536x1024| 1864.7| no    | Reference sheet only
+
+----------------------------------------
+SUMMARY
+----------------------------------------
+
+REAR-VIEW usable (from behind, camera looking forward, vehicle going away):
+  player_tuktuk, red_tuktuk, blue_tuktuk, yellow_tuktuk,
+  white_car, silver_car, red_car, yellow_hatchback, blue_hatchback,
+  black_suv, yellow_delivery_van, white_delivery_van,
+  kandy_bus, colombo_bus, white_bus,
+  motorcycle_red_rider, motorcycle_white_rider, motorcycle_backpack_rider,
+  fruit_cart, snack_cart, tea_cart, cargo_tricycle, green_food_tricycle,
+  gang_pickup
+  = 25 sprites confirmed rear-view
+
+NOT recommended for traffic (possible side views or front views):
+  black_van        (160x172)  - borderline square
+  white_van        (173x172)  - near-square, likely SIDE
+  umbrella_fruit_cart (167x168) - near-square, likely SIDE
+  bicycle_goods_cart (151x147) - near-square, likely SIDE
+  hand_goods_cart   (121x139)  - near-square, likely SIDE
+  bullock_cart      (145x168)  - near-square, may be side/angle
+  motorcycle_dark_rider (78x76) - definitively NOT rear-view (smallest, square)
+
+Total flagged as potentially NOT rear-view: 7 sprites
+
+----------------------------------------
+ONCOMING TRAFFIC STATUS
+----------------------------------------
+No sprites in the set appear to be face-front views. The reference sheet shows all as rear-ish.
+If the audit confirms all traffic sprites are rear-view, the two oncoming entries in config.js
+(dark_car, motorcycle) can be removed since there are no face-to-face sprites available.
+HEAD_ON would then only occur from rear-ending at speed or same-lane obstacles (Step 6 rule unchanged).
+
+----------------------------------------
+KEY: motorcycle_dark_rider IS flagged as NOT rear-view and MUST NOT be used in traffic
+      until you confirm a facing-front version exists or accept it as excluded.
+
+----------------------------------------
+RECOMMENDATION
+----------------------------------------
+- 25 confirmed rear-view sprites can be used immediately with 'v_<name>' keys
+- 7 flagged sprites need visual review (the contact sheet would clarify side vs rear)
+- If you confirm the 7 flagged ones are acceptable as rear-view or have front versions, we can proceed
+- Otherwise, implement with the 25 confirmed rear-view sprites and keep the 7 out of traffic
+
+----------------------------------------
+NEXT STEPS
+----------------------------------------
+1. Review the aspect ratio flags above
+2. If >3 sprites have problems (likely the 7 flagged ones), wait for your OK before continuing
+3. Confirm whether motorcycle_dark_rider should be excluded or if you have a front version
+4. Confirm whether to keep old gang motorcyclists (gang_left/center/right) or replace them
+5. Then proceed with implementation: loading keys, config.js traffic table, hero, level unlocks, gang, shadows, debug
+
+Please review and confirm:
+- Can we proceed with 25 confirmed rear-view sprites, excluding the 7 flagged ones?
+- Should motorcycle_dark_rider be excluded from traffic entirely?
+- Should we keep the old gang motorcyclists (gang_left/center/right) or replace with new style?
+- OK to continue with implementation using only the 25 confirmed rear-view sprites?

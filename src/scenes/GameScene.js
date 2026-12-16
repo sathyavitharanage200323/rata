@@ -64,7 +64,6 @@ export default class GameScene extends Phaser.Scene {
 
     this.cameras.main.setBackgroundColor('#6b8f4e');
     this.L = getGameplayLayout(this.scale.width, this.scale.height);
-    const roadKey = this.createRoadTexture();
     this._createShadowTexture();
     this._createDustTexture();
     this._applyTheme();
@@ -73,6 +72,7 @@ export default class GameScene extends Phaser.Scene {
 
     const L = this.L;
     // road covers play area; grass fills sides
+    const roadKey = this.createRoadTexture();
     this.road = this.add.tileSprite(L.playRect.left, 0, L.playRect.width, this.scale.height, roadKey).setOrigin(0, 0).setDepth(0);
     this.grassLeft = this.add.tileSprite(0, 0, L.playRect.left, this.scale.height, 'grass_texture').setOrigin(0, 0).setDepth(0);
     this.grassRight = this.add.tileSprite(L.playRect.right, 0, Math.max(0, this.scale.width - L.playRect.right), this.scale.height, 'grass_texture').setOrigin(0, 0).setDepth(0);
@@ -83,10 +83,10 @@ export default class GameScene extends Phaser.Scene {
     this.laneGraphics.setVisible(DEBUG_LANES_DEFAULT);
 
     this.heroShadow = this.add.image(L.lanesX[1], this.scale.height * HERO_Y_RATIO + 36 * L.scale, 'shadow_soft').setDepth(5).setAlpha(0.35);
-    const heroSrc = this.textures.get('hero').getSourceImage();
+    const heroSrc = this.textures.get('v_player_tuktuk').getSourceImage();
     const laneW = L.lanesX[1] - L.lanesX[0];
     const heroScale = (laneW * HERO_SCALE_TO_LANE) / heroSrc.width;
-    this.hero = this.add.image(L.lanesX[1], this.scale.height * HERO_Y_RATIO, 'hero').setScale(heroScale).setDepth(10);
+    this.hero = this.add.image(L.lanesX[1], this.scale.height * HERO_Y_RATIO, 'v_player_tuktuk').setScale(heroScale).setDepth(10);
     this._heroBaseScaleX = heroScale; this._heroBaseScaleY = heroScale; this._heroBaseY = this.scale.height * HERO_Y_RATIO;
     this.heroShadow.setScale((this.hero.displayWidth * 0.85) / 80, (this.hero.displayHeight * 0.25) / 40);
 
@@ -200,8 +200,8 @@ export default class GameScene extends Phaser.Scene {
       const tx = L.lanesX[this.currentLane] ?? L.lanesX[1];
       this._heroBaseY = h * HERO_Y_RATIO;
       // keep the hero sized relative to the (possibly narrower/wider) lanes
-      if (this.textures.exists('hero')) {
-        const heroSrc = this.textures.get('hero').getSourceImage();
+      if (this.textures.exists('v_player_tuktuk')) {
+        const heroSrc = this.textures.get('v_player_tuktuk').getSourceImage();
         const laneW = L.lanesX[1] - L.lanesX[0];
         if (heroSrc && laneW > 0) {
           const heroScale = (laneW * HERO_SCALE_TO_LANE) / heroSrc.width;
@@ -287,7 +287,7 @@ export default class GameScene extends Phaser.Scene {
   }
   _initGang() {
     this.gangGroup = [];
-    const keys = ['gang_left', 'gang_center', 'gang_right', 'pickup_gang'];
+    const keys = ['gang_left', 'gang_center', 'gang_right']; // pickup_gang removed; chase-only
     const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
     const laneW = L.lanesX[1] - L.lanesX[0];
     keys.forEach((k) => {
@@ -441,8 +441,8 @@ export default class GameScene extends Phaser.Scene {
     this.laneGraphics.lineStyle(2, 0xffffff, 0.25);
     L.lanesX.forEach((x) => { this.laneGraphics.beginPath(); this.laneGraphics.moveTo(x, 0); this.laneGraphics.lineTo(x, this.scale.height); this.laneGraphics.strokePath(); });
   }
-  _initTrafficPool() { for (let i = 0; i < 24; i++) { const img = this.add.image(-100, -100, 'bus_kandy').setActive(false).setVisible(false).setDepth(6); img.shadow = this.add.image(-100, -100, 'shadow_soft').setActive(false).setVisible(false).setDepth(5).setAlpha(0.35); img.trafficKey = null; img.vehicleSpeed = 0; img.lane = -1; img._hitId = i; this.trafficGroup.add(img); } }
-  _pickTrafficKey() { const allowed = this.cfg.variety || ['cars_tuktuks', 'buses', 'motorcycles']; const entries = Object.entries(TRAFFIC_TYPES).filter(([, v]) => allowed.includes(v.group)); const pool = entries.length ? entries : Object.entries(TRAFFIC_TYPES); const total = pool.reduce((s, [, v]) => s + v.weight, 0); let r = Phaser.Math.FloatBetween(0, total); for (const [key, v] of pool) { r -= v.weight; if (r <= 0) return key; } return pool[0][0]; }
+  _initTrafficPool() { for (let i = 0; i < 24; i++) { const img = this.add.image(-100, -100, 'v_kandy_bus').setActive(false).setVisible(false).setDepth(6); img.shadow = this.add.image(-100, -100, 'shadow_soft').setActive(false).setVisible(false).setDepth(5).setAlpha(0.35); img.trafficKey = null; img.vehicleSpeed = 0; img.lane = -1; img._hitId = i; this.trafficGroup.add(img); } }
+  _pickTrafficKey() { const allowed = this.cfg.variety || ['cars_tuktuks', 'buses', 'motorcycles', 'carts']; const entries = Object.entries(TRAFFIC_TYPES).filter(([, v]) => allowed.includes(v.group)); const pool = entries.length ? entries : Object.entries(TRAFFIC_TYPES); const total = pool.reduce((s, [, v]) => s + v.weight, 0); let r = Phaser.Math.FloatBetween(0, total); for (const [key, v] of pool) { r -= v.weight; if (r <= 0) return key; } return pool[0][0]; }
   spawnTrafficRow(forceSingle = false) { const maxB = this.cfg.maxBlocked || 2; const maxBlocked = forceSingle ? 1 : (this._lastRowBlockedCount >= maxB ? Phaser.Math.Between(1, Math.max(1, maxB - 1)) : Phaser.Math.Between(1, maxB)); const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2, 3]).slice(0, Math.min(maxBlocked, 3)); lanes.forEach((lane) => this._spawnVehicle(lane, this._pickTrafficKey())); this._lastRowBlockedCount = lanes.length; this._currentSpawnInterval = this.cfg.spawnRate * Phaser.Math.FloatBetween(1 - SPAWN_INTERVAL_VARIATION, 1 + SPAWN_INTERVAL_VARIATION); if (this._spawnTimer) this._spawnTimer.delay = this._currentSpawnInterval; }
   _spawnVehicle(lane, key, y = -120) {
     const v = this.trafficGroup.getFirstDead(false);
@@ -668,5 +668,3 @@ export default class GameScene extends Phaser.Scene {
     } catch (e) {}
   }
 }
-
-
