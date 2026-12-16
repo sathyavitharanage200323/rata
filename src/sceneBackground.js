@@ -1,3 +1,5 @@
+import { makeCanvasTexture } from './utils.js';
+
 export function createBlurredCover(scene) {
   const w = scene.scale.width;
   const h = scene.scale.height;
@@ -9,22 +11,12 @@ export function createBlurredCover(scene) {
   const sw = src.width, sh = src.height;
   const smallW = Math.max(64, Math.round(Math.min(w, h) * 0.25));
   const smallH = Math.max(64, Math.round((smallW * sh) / sw));
-  const canvas = document.createElement("canvas");
-  canvas.width = smallW;
-  canvas.height = smallH;
-  const ctx = canvas.getContext("2d");
-  const s = Math.max(smallW / sw, smallH / sh);
-  const dw = sw * s, dh = sh * s;
-  const sx = (sw - dw) / 2, sy = (sh - dh) / 2;
-  ctx.filter = "blur(6px)";
-  ctx.drawImage(src, sx, sy, dw, dh, 0, 0, smallW, smallH);
-  let tex = null;
-  if (scene.textures.exists("loading_blur")) {
-    tex = scene.textures.get("loading_blur");
-  } else {
-    tex = scene.textures.addCanvas("loading_blur", canvas);
-  }
-  const img = tex.getSourceImage();
+  // Use the makeCanvasTexture helper to create the texture safely
+  makeCanvasTexture(scene, "loading_blur", smallW, smallH, (ctx) => {
+    ctx.filter = "blur(6px)";
+    ctx.drawImage(src, (sw - smallW * (ctx.canvas.width / smallW)) / 2, (sh - smallH * (ctx.canvas.height / smallH)) / 2, smallW, smallH, 0, 0, smallW, smallH);
+  });
+  const img = scene.textures.get("loading_blur").getSourceImage();
   const sz = { w: img.width, h: img.height };
   const bg = scene.add.image(0, 0, "loading_blur");
   const scale = Math.max(w / sz.width, h / sz.height);

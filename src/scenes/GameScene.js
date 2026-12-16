@@ -10,6 +10,7 @@
 import { loadSettings, saveSettings, toggleMusicAndSfx, vibrate } from '../uiSettings.js';
 import * as Speed from '../speed.js';
 import { uiIconKey } from '../uiIcons.js';
+import { makeCanvasTexture } from '../utils.js';
 import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
@@ -63,6 +64,17 @@ export default class GameScene extends Phaser.Scene {
     const _s = loadSettings();
     this._muted = !(_s.music || _s.sfx);
     this._musicOn = _s.music; this._sfxOn = _s.sfx;
+  }
+
+  _createShadowTexture() {
+    // Create a soft shadow texture for the hero (ellipse shadow)
+    // Layout is already computed in create() before this is called via this.L
+    makeCanvasTexture(this, 'shadow_soft', 80, 80, (ctx) => {
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(40, 40, 40, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
 
   create() {
