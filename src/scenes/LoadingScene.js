@@ -2,21 +2,6 @@ import Phaser from "phaser";
 import { AUDIO_KEYS } from "../config.js";
 import { queueUIIcons, setupUIIconFallback } from "../uiIcons.js";
 
-function makeRoundedRectPath(g, x, y, w, h, r) {
-  r = Math.max(0, Math.min(r, w / 2, h / 2));
-  g.beginPath();
-  g.moveTo(x + r, y);
-  g.lineTo(x + w - r, y);
-  g.arcTo(x + w - r, y, x + w, y + r, r);
-  g.lineTo(x + w, y + h - r);
-  g.arcTo(x + w, y + h - r, x + w - r, y + h, r);
-  g.lineTo(x + r, y + h);
-  g.arcTo(x + r, y + h, x, y + h - r, r);
-  g.lineTo(x, y + r);
-  g.arcTo(x, y + r, x + r, y, r);
-  g.closePath();
-}
-
 export default class LoadingScene extends Phaser.Scene {
   constructor() {
     super("LoadingScene");
@@ -26,8 +11,6 @@ export default class LoadingScene extends Phaser.Scene {
     this._progress = 0;
     this._bg = null;
     this._dark = null;
-    this._frameG = null;
-    this._shadowG = null;
     this._barBgG = null;
     this._barFillG = null;
     this._shimmerG = null;
@@ -42,11 +25,11 @@ export default class LoadingScene extends Phaser.Scene {
 
   preload() {
     setupUIIconFallback(this);
-    // Load sence/story images
+    // load sence/story images
     this.load.image("sence1", "assets/sence 1.png");
     this.load.image("sence2", "assets/sence 2.png");
     this.load.image("sence3", "assets/sence 3.png");
-    // Load level/backdrop images
+    // load level/backdrop images
     this.load.image("level1", "assets/level 1.png");
     this.load.image("level2", "assets/level 2.png");
     this.load.image("level3", "assets/level 3.png");
@@ -54,7 +37,7 @@ export default class LoadingScene extends Phaser.Scene {
     this.load.image("level5", "assets/level 5.png");
     this.load.image("gameover", "assets/game over.png");
     this.load.image("end", "assets/end.png");
-    // Game assets
+    // game assets
     this.load.image("hero", "assets/traffic_chase_sprite_pack/vehicles/hero_tuk_tuk_with_couple.png");
     this.load.image("wheel1", "assets/tuktuk_separate_sprites/animation/wheel_frame_1.png");
     this.load.image("wheel2", "assets/tuktuk_separate_sprites/animation/wheel_frame_2.png");
@@ -81,10 +64,10 @@ export default class LoadingScene extends Phaser.Scene {
     this.load.image("sidewalk", "assets/sri_lanka_traffic_game_assets/environment/left_sidewalk_and_pedestrians.png");
     this.load.image("bg_traffic", "assets/sri_lanka_traffic_game_assets/backgrounds/full_traffic_scene.png");
     this.load.image("bg_chase", "assets/traffic_chase_sprite_pack/background/full_traffic_chase_scene.png");
-    // Audio: only the ones that passed the probe (from registry)
+    // audio: only the ones that passed the probe (from registry)
     const audioAssets = this.registry.get("audioAssets") || {};
     AUDIO_KEYS.forEach((k) => { if (audioAssets[k]) this.load.audio(k, audioAssets[k]); });
-    // Queue UI icons used in menu/screens
+    // queue UI icons used in menu/screens
     queueUIIcons(this, [
       "play", "continue", "high_score", "settings", "how_to_play", "garage",
       "pause", "resume", "restart", "home", "retry",
@@ -100,30 +83,23 @@ export default class LoadingScene extends Phaser.Scene {
     this._done = false;
     this._minEndTime = this.time.now + 1800;
 
-    // blurred cover background: we create a small blurred canvas and make a regular texture key
-    this._blurTexKey = this._createBlurredCoverTexture();
-    // Use an <img> tag that loads the original loading.png, then reuse its natural size
+    // blurred cover background using an <img> tag that loads the original
+    // loading.png naturally; we just display it scaled.
     const imgEl = document.createElement("img");
     imgEl.src = "/assets/loading.png";
     const waitForImg = () => {
       if (imgEl.complete && imgEl.naturalWidth && imgEl.naturalHeight) {
-        const bw = w, bh = h;
-        // COVER: background scaled to cover
-        this._bg = this.add.image(bw / 2, bh / 2, "loading");
-        const src = this.textures.get("loading").getSourceImage();
-        if (src) {
-          const s = Math.max(bw / src.width, bh / src.height);
-          this._bg.setScale(s).setOrigin(0, 0);
-        }
+        this._bg = this.add.image(w / 2, h / 2, "loading");
         this._bg.setDepth(0);
         // darken 35%
-        this._dark = this.add.rectangle(bw / 2, bh / 2, bw, bh, 0x000000, 0.35).setDepth(1);
+        this._dark = this.add.rectangle(w / 2, h / 2, w, h, 0x000000, 0.35).setDepth(1);
       } else {
         this.time.addEvent({ delay: 100, repeat: 10, callback: waitForImg });
       }
     };
     waitForImg();
 
+    // sharp center overlay with rounded frame + shadow
     if (this.textures.exists("loading")) {
       const src = this.textures.get("loading").getSourceImage();
       if (src) {
@@ -132,18 +108,31 @@ export default class LoadingScene extends Phaser.Scene {
         const dispH = src.height * containScale;
         const cx = w / 2;
         const cy = h / 2;
-        this._shadowG = this.add.graphics().setDepth(2);
-        this._shadowG.fillStyle(0x000000, 0.45);
-        this._shadowG.fillEllipse(cx + 6, cy + 6, dispW * 0.9, dispH * 0.9);
-        this._frameG = this.add.graphics().setDepth(2);
-        this._frameG.lineStyle(4, 0xffffff, 0.9);
-        makeRoundedRectPath(this._frameG, cx - dispW / 2, cy - dispH / 2, dispW, dispH, Math.min(24, dispH / 4));
-        this._frameG.strokePath();
+        // shadow (offset copy)
+        this.add.graphics().setDepth(2).fillStyle(0x000000, 0.45).fillEllipse(cx + 6, cy + 6, dispW * 0.9, dispH * 0.9);
+        // rounded frame using built-in method
+        const frameG = this.add.graphics().setDepth(2);
+        frameG.lineStyle(4, 0xffffff, 0.9);
+        // Phaser 3.90 has fillRoundedRect/strokeRoundedRect but we need only the stroke;
+        // we draw a rect then manually add corner circles with arc.
+        frameG.beginPath();
+        const r = Math.min(24, dispH / 4);
+        const x = cx - dispW / 2, y = cy - dispH / 2;
+        frameG.moveTo(x + r, y);
+        frameG.lineTo(x + dispW - r, y);
+        frameG.arc(x + dispW - r, y + r, r, -Math.PI / 2, 0, false);
+        frameG.lineTo(x + r, y + dispH);
+        frameG.arc(x + r, y + dispH - r, r, Math.PI, Math.PI / 2, false);
+        frameG.lineTo(x, y + r);
+        frameG.arc(x + r, y + r, r, Math.PI / 2, Math.PI, false);
+        frameG.closePath();
+        frameG.strokePath();
+        // sharp image
         const sharp = this.add.image(cx, cy, "loading");
         sharp.setScale(containScale).setOrigin(0.5).setDepth(3);
         sharp.setAlpha(0);
-        this.tweens.add({ targets: [sharp, this._frameG], alpha: { from: 0, to: 1 }, duration: 600 });
-        this._sharpImg = sharp;
+        this.tweens.add({ targets: [sharp, frameG], alpha: { from: 0, to: 1 }, duration: 600 });
+        this._frameG = frameG;
       }
     }
 
@@ -157,7 +146,7 @@ export default class LoadingScene extends Phaser.Scene {
     this._barFillG = this.add.graphics().setDepth(4);
     this._shimmerG = this.add.graphics().setDepth(4);
     this._pctText = this.add.text(w / 2, this._barY - 26, "0%", { fontSize: "20px", color: "#ffffff" }).setOrigin(0.5).setDepth(4);
-    this._tuktukTexKey = this._createTinyTuktukTexture();
+    this._tuktukTexKey = this._createTuktukTexture();
     this._tuktuk = this.add.image(this._barX, this._barY + this._barH / 2 + 8, this._tuktukTexKey).setOrigin(0.5).setDepth(4);
 
     const tips = ["Swipe to change lanes", "Hold boost to speed up", "Hit a vehicle's side and the gang chases you"];
@@ -172,34 +161,7 @@ export default class LoadingScene extends Phaser.Scene {
     this.events.once("shutdown", () => this._clear());
   }
 
-  _createBlurredCoverTexture() {
-    const key = "loading_blur";
-    if (this.textures.exists(key)) return key;
-    if (!this.textures.exists("loading")) return null;
-    const src = this.textures.get("loading").getSourceImage();
-    if (!src) return null;
-    const w = this.scale.width, h = this.scale.height;
-    const smallW = Math.max(64, Math.round(Math.min(w, h) * 0.25));
-    const smallH = Math.max(64, Math.round((smallW * src.height) / src.width));
-    const canvas = document.createElement("canvas");
-    canvas.width = smallW;
-    canvas.height = smallH;
-    const ctx = canvas.getContext("2d");
-    const s = Math.max(smallW / src.width, smallH / src.height);
-    const dw = src.width * s;
-    const dh = src.height * s;
-    const sx = (src.width - dw) / 2;
-    const sy = (src.height - dh) / 2;
-    ctx.filter = "blur(6px)";
-    ctx.drawImage(src, sx, sy, dw, dh, 0, 0, smallW, smallH);
-    // register as a regular Image (addImage) texture, not addCanvas
-    try {
-      this.textures.addImage(key, canvas);
-    } catch (e) { /* if already exists, ignore */ }
-    return key;
-  }
-
-  _createTinyTuktukTexture() {
+  _createTuktukTexture() {
     const key = "loading_tuktuk";
     if (this.textures.exists(key)) return key;
     const g = this.make.graphics({ x: 0, y: 0, add: false });
@@ -266,7 +228,6 @@ export default class LoadingScene extends Phaser.Scene {
     const targets = [this._barBgG, this._barFillG, this._shimmerG, this._tuktuk, this._pctText, this._tipText].filter(Boolean);
     this.tweens.add({ targets, alpha: { from: 1, to: 0 }, duration: 400, delay: 100 });
     this.time.delayedCall(400, () => {
-      // Switch to sharp loading image (it's already in the texture list as key 'loading')
       if (this._bg && this.textures.exists("loading")) {
         this._bg.setTexture("loading");
         const src = this.textures.get("loading").getSourceImage();
@@ -285,7 +246,6 @@ export default class LoadingScene extends Phaser.Scene {
     if (this._bg) this._bg.destroy();
     if (this._dark) this._dark.destroy();
     if (this._frameG) this._frameG.destroy();
-    if (this._shadowG) this._shadowG.destroy();
     if (this._barBgG) this._barBgG.destroy();
     if (this._barFillG) this._barFillG.destroy();
     if (this._shimmerG) this._shimmerG.destroy();
