@@ -1,0 +1,32 @@
+﻿  _toggleMute() {
+    this._muted = !this._muted;
+    try { localStorage.setItem('rata_muted', this._muted ? '1' : '0'); } catch(e) {}
+    if (this.sound) this.sound.mute = this._muted;
+  }
+  _togglePause() {
+    if (this._levelComplete || this.chaseSM.getState() === 'GAME_OVER') return;
+    this._paused = !this._paused;
+    if (this._paused) {
+      this.physics?.world?.pause?.();
+      this.scene.pause();
+      // show simple pause overlay via scene launch? easier: draw overlay
+      this._showPauseOverlay();
+    } else {
+      this._hidePauseOverlay();
+      this.scene.resume();
+    }
+  }
+  _showPauseOverlay() {
+    if (this._pauseOverlay) return;
+    this._pauseOverlay = this.add.container(0, 0).setDepth(500);
+    const bg = this.add.rectangle(this.scale.width/2, this.scale.height/2, this.scale.width, this.scale.height, 0x000000, 0.6);
+    const t = this.add.text(this.scale.width/2, this.scale.height/2 - 80, 'PAUSED', { fontSize: '48px', color: '#ffffff', stroke: '#000000', strokeThickness: 6 }).setOrigin(0.5);
+    const resumeBtn = this.add.text(this.scale.width/2, this.scale.height/2, 'Tap to Resume (P/Esc)', { fontSize: '24px', color: '#ffff00' }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+    resumeBtn.on('pointerdown', () => this._togglePause());
+    const muteTxt = this.add.text(this.scale.width/2, this.scale.height/2 + 60, `Mute: ${this._muted ? 'ON' : 'OFF'} (M)`, { fontSize: '20px', color: '#cccccc' }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+    muteTxt.on('pointerdown', () => { this._toggleMute(); muteTxt.setText(`Mute: ${this._muted ? 'ON' : 'OFF'} (M)`); });
+    this._pauseOverlay.add([bg, t, resumeBtn, muteTxt]);
+  }
+  _hidePauseOverlay() {
+    if (this._pauseOverlay) { this._pauseOverlay.destroy(); this._pauseOverlay = null; }
+  }
