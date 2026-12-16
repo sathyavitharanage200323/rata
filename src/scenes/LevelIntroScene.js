@@ -41,12 +41,10 @@ export default class LevelIntroScene extends Phaser.Scene {
       this._introSkip = skip;
     }
 
-    this.scale.on('resize', () => { fit(); if (this._introHint) this._introHint.setPosition(this.scale.width / 2, this.scale.height - 60); if (this._introSkip) this._introSkip.setPosition(this.scale.width - 28, 28); }, this);
-    this.events.once('shutdown', () => this.scale.off('resize'));
-
     let canSkip = false;
     this.time.delayedCall(600, () => { canSkip = true; });
 
+    // go function must be defined BEFORE it is referenced above (skip.on pointerdown)
     const go = () => {
       if (!canSkip) return;
       canSkip = false;
@@ -56,14 +54,8 @@ export default class LevelIntroScene extends Phaser.Scene {
       });
     };
 
-    this.tweens.add({
-      targets: this._introImg,
-      alpha: 1,
-      duration: 500,
-      onComplete: () => {
-        this.time.delayedCall(2000, go);
-      }
-    });
+    this.scale.on('resize', () => { fit(); if (this._introHint) this._introHint.setPosition(this.scale.width / 2, this.scale.height - 60); if (this._introSkip) this._introSkip.setPosition(this.scale.width - 28, 28); }, this);
+    this.events.once('shutdown', () => this.scale.off('resize'));
 
     this.input.once('pointerdown', go);
     this.input.keyboard.once('keydown-SPACE', go);
