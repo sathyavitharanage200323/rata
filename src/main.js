@@ -10,14 +10,51 @@ import EndingScene from './scenes/EndingScene.js';
 const config = {
   type: Phaser.AUTO,
   parent: 'app',
-  width: GAME_WIDTH,
-  height: GAME_HEIGHT,
-  backgroundColor: '#1a1a1a',
+  width: window.innerWidth || GAME_WIDTH,
+  height: window.innerHeight || GAME_HEIGHT,
+  backgroundColor: '#000000',
   scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH
+    mode: Phaser.Scale.RESIZE,
+    autoCenter: Phaser.Scale.NO_CENTER,
+    expandParent: false
   },
   scene: [BootScene, StoryScene, LevelIntroScene, GameScene, GameOverScene, EndingScene]
 };
 
-new Phaser.Game(config);
+const game = new Phaser.Game(config);
+
+function hideLoadingMsg() {
+  const el = document.getElementById('loading-msg');
+  if (el) el.remove();
+}
+game.events.once('ready', hideLoadingMsg);
+game.events.once('boot', hideLoadingMsg);
+setTimeout(hideLoadingMsg, 4000);
+
+window.addEventListener('unhandledrejection', (e) => {
+  const msg = String(e?.reason?.message || e?.reason || '');
+  if (msg.toLowerCase().includes('unable to decode') || msg.toLowerCase().includes('encodingerror')) {
+    e.preventDefault();
+    // silently ignore bad/missing audio decode errors
+  }
+});
+
+function refreshScale() {
+  try { game.scale.refresh(); } catch (e) {}
+}
+window.addEventListener('resize', refreshScale);
+document.addEventListener('fullscreenchange', refreshScale);
+document.addEventListener('webkitfullscreenchange', refreshScale);
+
+window.__rataToggleFullscreen = function () {
+  const de = document.documentElement;
+  const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+  if (!isFs) {
+    const req = de.requestFullscreen || de.webkitRequestFullscreen;
+    if (req) req.call(de).catch(() => {});
+  } else {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) exit.call(document).catch(() => {});
+  }
+  setTimeout(refreshScale, 150);
+};

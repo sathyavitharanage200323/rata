@@ -1,5 +1,5 @@
 ﻿import {
-  LANES_X, LEVELS, HERO_SCALE_TO_LANE, HERO_Y_RATIO, LANE_TWEEN_MS, HERO_TILT_DEG,
+  LEVELS, HERO_SCALE_TO_LANE, HERO_Y_RATIO, LANE_TWEEN_MS, HERO_TILT_DEG,
   SWIPE_MIN_PX, DEBUG_LANES_DEFAULT, DEBUG_TEXT_DEFAULT,
   TRAFFIC_TYPES, SPAWN_START_DELAY_MS, SPAWN_INTERVAL_VARIATION,
   HIT_COOLDOWN_MS, CHASE_GRACE_MS, GANG_FOLLOW_LERP, GANG_BOB_SPEED,
@@ -9,6 +9,7 @@
 } from '../config.js';
 import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
+import { getGameplayLayout } from '../layout.js';
 
 export default class GameScene extends Phaser.Scene {
   constructor() {
@@ -44,27 +45,46 @@ export default class GameScene extends Phaser.Scene {
   }
 
   create() {
+    // Scene instances are reused on restart: clear refs to objects destroyed on the previous shutdown
+    // before anything in create() touches them (this.road in particular).
+    this.road = null; this.grassLeft = null; this.grassRight = null;
+    this.laneGraphics = null; this.hero = null; this.heroShadow = null;
+    this.trafficGroup = null; this.propGroup = null; this.gangGroup = null;
+    this.dustEmitter = null; this.hitboxGfx = null; this.overlayGfx = null;
+    this.countdownBarBg = null; this.countdownBarFill = null;
+    this.progressBarBg = null; this.progressBarFill = null;
+    this.chaseText = null; this.escapedText = null; this.levelBanner = null;
+    this.levelCompleteText = null; this.scoreText = null; this.debugText = null;
+    this._gradeOverlay = null; this._vignetteGfx = null; this._streakGfx = null;
+    this._roadRefreshTimer = null;
+
     this.cameras.main.setBackgroundColor('#6b8f4e');
-    this.createRoadTexture();
+    this.L = getGameplayLayout(this.scale.width, this.scale.height);
+    const roadKey = this.createRoadTexture();
+    this._createShadowTexture();
     this._createDustTexture();
     this._applyTheme();
+    if (this.sound) this.sound.mute = !!this._muted;
     this._swipeStart = null;
 
-    this.road = this.add.tileSprite(0, 0, this.scale.width, this.scale.height, 'road_texture').setOrigin(0, 0).setDepth(0);
-    this.grassLeft = this.add.tileSprite(0, 0, LANES_X[0] - 60, this.scale.height, 'grass_texture').setOrigin(0, 0).setDepth(0);
-    this.grassRight = this.add.tileSprite(LANES_X[3] + 60, 0, this.scale.width - (LANES_X[3] + 60), this.scale.height, 'grass_texture').setOrigin(0, 0).setDepth(0);
+    const L = this.L;
+    // road covers play area; grass fills sides
+    this.road = this.add.tileSprite(L.playRect.left, 0, L.playRect.width, this.scale.height, roadKey).setOrigin(0, 0).setDepth(0);
+    this.grassLeft = this.add.tileSprite(0, 0, L.playRect.left, this.scale.height, 'grass_texture').setOrigin(0, 0).setDepth(0);
+    this.grassRight = this.add.tileSprite(L.playRect.right, 0, Math.max(0, this.scale.width - L.playRect.right), this.scale.height, 'grass_texture').setOrigin(0, 0).setDepth(0);
     if (this._roadTint) { this.road.setTint(this._roadTint); this.grassLeft.setTint(this._roadTint); this.grassRight.setTint(this._roadTint); }
 
     this.laneGraphics = this.add.graphics().setDepth(1);
     this._drawLaneLines();
     this.laneGraphics.setVisible(DEBUG_LANES_DEFAULT);
 
-    this.heroShadow = this.add.image(LANES_X[1], this.scale.height * HERO_Y_RATIO + 34, 'shadow').setDepth(5).setAlpha(0.5);
+    this.heroShadow = this.add.image(L.lanesX[1], this.scale.height * HERO_Y_RATIO + 36 * L.scale, 'shadow_soft').setDepth(5).setAlpha(0.35);
     const heroSrc = this.textures.get('hero').getSourceImage();
-    const heroScale = (LANES_X[1] - LANES_X[0]) * HERO_SCALE_TO_LANE / heroSrc.width;
-    this.hero = this.add.image(LANES_X[1], this.scale.height * HERO_Y_RATIO, 'hero').setScale(heroScale).setDepth(10);
+    const laneW = L.lanesX[1] - L.lanesX[0];
+    const heroScale = (laneW * HERO_SCALE_TO_LANE) / heroSrc.width;
+    this.hero = this.add.image(L.lanesX[1], this.scale.height * HERO_Y_RATIO, 'hero').setScale(heroScale).setDepth(10);
     this._heroBaseScaleX = heroScale; this._heroBaseScaleY = heroScale; this._heroBaseY = this.scale.height * HERO_Y_RATIO;
-    this.heroShadow.setScale(Math.min((this.hero.displayWidth * 0.9) / this.heroShadow.width, 1));
+    this.heroShadow.setScale((this.hero.displayWidth * 0.85) / 80, (this.hero.displayHeight * 0.25) / 40);
 
     this.currentLane = 1; this._tweening = false; this._bufferedInput = 0;
 
@@ -86,6 +106,20 @@ export default class GameScene extends Phaser.Scene {
     this.levelCompleteText = this.add.text(this.scale.width / 2, this.scale.height / 2, '', { fontSize: '30px', color: '#ffff66', stroke: '#000000', strokeThickness: 6, align: 'center', wordWrap: { width: this.scale.width - 40 } }).setOrigin(0.5).setDepth(300).setVisible(false);
     this.scoreText = this.add.text(this.scale.width - 12, 12, 'Score: 0', { fontSize: '20px', color: '#ffffff', stroke: '#000000', strokeThickness: 4 }).setOrigin(1, 0).setDepth(300);
     this.debugText = this.add.text(12, 12, '', { fontSize: '11px', color: '#ffffff', backgroundColor: 'rgba(0,0,0,0.55)', padding: { x: 6, y: 4 } }).setDepth(100).setVisible(this._debugMode);
+
+    // visual overlays
+    this._gradeOverlay = this.add.rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, this._gradeColor || 0xffffff, this._gradeAlpha || 0).setDepth(350);
+    this._vignetteGfx = this.add.graphics().setDepth(351);
+    if (this._animQuality !== 'low') {
+      const vw = this.scale.width, vh = this.scale.height;
+      this._vignetteGfx.fillStyle(0x000000, 0.18);
+      this._vignetteGfx.fillRect(0, 0, vw, 40);
+      this._vignetteGfx.fillRect(0, vh - 40, vw, 40);
+      this._vignetteGfx.fillStyle(0x000000, 0.12);
+      this._vignetteGfx.fillRect(0, 0, 30, vh);
+      this._vignetteGfx.fillRect(vw - 30, 0, 30, vh);
+    }
+    this._streakGfx = this.add.graphics().setDepth(352);
 
     this.tweens.add({ targets: this.levelBanner, alpha: 1, duration: 400, ease: 'Back.easeOut' });
     this.time.delayedCall(1500, () => this.tweens.add({ targets: this.levelBanner, alpha: 0, y: 80, duration: 400 }));
@@ -109,35 +143,336 @@ export default class GameScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-SIX', () => this._endChaseEarly());
     this.input.keyboard.on('keydown-E', () => this.scene.start('EndingScene', { finalScore: 12345 }));
     this.input.keyboard.on('keydown-M', () => this._toggleMute());
+    this.input.keyboard.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
 
     this.input.on('pointerdown', (p) => { this._swipeStart = { x: p.x, y: p.y }; });
     this.input.on('pointerup', (p) => { if (!this._swipeStart) return; const dx = p.x - this._swipeStart.x; if (Math.abs(dx) >= SWIPE_MIN_PX) this._queueLane(dx > 0 ? 1 : -1); this._swipeStart = null; });
 
+    this.scale.on('resize', this._onResize, this);
     this.time.delayedCall(SPAWN_START_DELAY_MS, () => { this._spawnTimer = this.time.addEvent({ delay: this._currentSpawnInterval, loop: true, callback: () => { if (!this._spawnPaused && !this._frozen && !this._levelComplete) this.spawnTrafficRow(); } }); });
-    this.events.once('shutdown', () => this._cleanupAll());
-    this.events.once('destroy', () => this._cleanupAll());
+    this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
+    this.events.once('destroy', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
+  }
+
+  _onResize(gameSize) {
+    const w = gameSize?.width ?? this.scale.width;
+    const h = gameSize?.height ?? this.scale.height;
+    this.L = getGameplayLayout(w, h);
+    const L = this.L;
+    // Cheap, immediate reflow with the current texture. The road texture itself is regenerated
+    // once resizing settles (_scheduleRoadTextureRefresh), so dragging the window does not
+    // allocate one texture per pixel width.
+    if (this.road && this.road.scene) { this.road.setPosition(L.playRect.left, 0); this.road.setSize(L.playRect.width, h); }
+    if (this.grassLeft && this.grassLeft.scene) { this.grassLeft.setPosition(0, 0); this.grassLeft.setSize(L.playRect.left, h); }
+    if (this.grassRight && this.grassRight.scene) { this.grassRight.setPosition(L.playRect.right, 0); this.grassRight.setSize(Math.max(0, w - L.playRect.right), h); }
+    if (this.laneGraphics && this.laneGraphics.scene) this._drawLaneLines();
+    this._scheduleRoadTextureRefresh();
+    // reset dynamic position-sensitive objects to avoid glitches
+    try {
+      if (this.trafficGroup) {
+        this.trafficGroup.getChildren().forEach((v) => {
+          if (v.active) { v.setActive(false).setVisible(false).setPosition(-100,-100); }
+          if (v.shadow) v.shadow.setActive(false).setVisible(false).setPosition(-100,-100);
+        });
+      }
+      this._seenVehicles && this._seenVehicles.clear && this._seenVehicles.clear();
+    } catch (e) {}
+    try {
+      if (this.propGroup) {
+        this.propGroup.forEach((p) => { p.setVisible(false); if (p.shadow) p.shadow.setVisible(false); });
+      }
+    } catch (e) {}
+    try {
+      if (this.gangGroup) {
+        this.gangGroup.forEach((g, i) => {
+          if (g.visible) g.setPosition(this.hero.x + (i - 1.5) * 55 * L.scale, h + 80 + i * 25);
+        });
+      }
+    } catch (e) {}
+    if (this.hero && typeof this.currentLane === 'number') {
+      const tx = L.lanesX[this.currentLane] ?? L.lanesX[1];
+      this._heroBaseY = h * HERO_Y_RATIO;
+      // keep the hero sized relative to the (possibly narrower/wider) lanes
+      if (this.textures.exists('hero')) {
+        const heroSrc = this.textures.get('hero').getSourceImage();
+        const laneW = L.lanesX[1] - L.lanesX[0];
+        if (heroSrc && laneW > 0) {
+          const heroScale = (laneW * HERO_SCALE_TO_LANE) / heroSrc.width;
+          this.hero.setScale(heroScale);
+          this._heroBaseScaleX = heroScale;
+          this._heroBaseScaleY = heroScale;
+        }
+      }
+      this.hero.setPosition(tx, this._heroBaseY);
+      if (this.heroShadow) {
+        this.heroShadow.setPosition(tx + 2 * L.scale, this._heroBaseY + 36 * L.scale);
+        if (this.hero.displayWidth > 0) {
+          this.heroShadow.setScale((this.hero.displayWidth * 0.85) / 80, (this.hero.displayHeight * 0.25) / 40);
+        }
+      }
+    }
+    if (this.scoreText) this.scoreText.setPosition(w - 12, 12);
+    if (this.chaseText) this.chaseText.setPosition(w / 2, 160).setWordWrapWidth(w - 40);
+    if (this.escapedText) this.escapedText.setPosition(w / 2, h / 2 - 80);
+    if (this.levelBanner) this.levelBanner.setPosition(w / 2, 120);
+    if (this.levelCompleteText) this.levelCompleteText.setPosition(w / 2, h / 2).setWordWrapWidth(w - 40);
+    if (this._gradeOverlay) { this._gradeOverlay.setPosition(w/2,h/2); this._gradeOverlay.setSize(w,h); }
+    if (this._vignetteGfx && this._animQuality !== 'low') {
+      this._vignetteGfx.clear();
+      this._vignetteGfx.fillStyle(0x000000, 0.18);
+      this._vignetteGfx.fillRect(0, 0, w, 40);
+      this._vignetteGfx.fillRect(0, h - 40, w, 40);
+      this._vignetteGfx.fillStyle(0x000000, 0.12);
+      this._vignetteGfx.fillRect(0, 0, 30, h);
+      this._vignetteGfx.fillRect(w - 30, 0, 30, h);
+    }
+    if (this._streakGfx) this._streakGfx.clear();
+  }
+
+  _scheduleRoadTextureRefresh() {
+    if (!this.road || !this.road.scene) return;
+    if (this._roadRefreshTimer) this._roadRefreshTimer.remove(false);
+    this._roadRefreshTimer = this.time.delayedCall(120, () => {
+      this._roadRefreshTimer = null;
+      if (!this.road || !this.road.scene) return;
+      const prevKey = this.road.texture && this.road.texture.key;
+      const key = this.createRoadTexture();
+      if (this.road.texture.key !== key) this.road.setTexture(key);
+      const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+      this.road.setPosition(L.playRect.left, 0);
+      this.road.setSize(L.playRect.width, this.scale.height);
+      // release the texture generated for the previous width (only the road uses these keys)
+      if (prevKey && prevKey !== key && prevKey.indexOf('road_texture_') === 0 && this.textures.exists(prevKey)) {
+        this.textures.remove(prevKey);
+      }
+    });
   }
 
   _createDustTexture() { if (this.textures.exists('dust_tex')) return; const g = this.make.graphics({ x: 0, y: 0, add: false }); g.fillStyle(0xddddcc, 0.8); g.fillCircle(8, 8, 8); g.generateTexture('dust_tex', 16, 16); g.destroy(); }
-  _cleanupAll() { this.chaseSM.reset(); if (this._spawnTimer) this._spawnTimer.remove(false); if (this.dustEmitter) { this.dustEmitter.stop(); this.dustEmitter.destroy(); this.dustEmitter = null; } }
-  _applyTheme() { const theme = this.cfg.theme || 'city'; const tintMap = { city: 0xffffff, market: 0xfff5e6, school: 0xf0fff0, flowers: 0xe8ffe8, dusk: 0x99aacc }; this._roadTint = tintMap[theme] || 0xffffff; }
-  _initProps() { this.propGroup = []; const keysByTheme = { city: ['flag_awning', 'sidewalk'], market: ['market_stall', 'flag_awning'], school: ['schoolchildren', 'sidewalk'], flowers: ['flower_strip', 'flag_tree'], dusk: ['flower_strip', 'flag_tree', 'market_stall'] }; const keys = keysByTheme[this.cfg.theme] || ['flag_tree']; for (let i = 0; i < 6; i++) { const k = Phaser.Utils.Array.GetRandom(keys); const p = this.add.image(-300, -300, k).setDepth(2).setVisible(false); p._propKey = k; this.propGroup.push(p); } this._propSpawnT = 0; }
-  _initGang() { this.gangGroup = []; const keys = ['gang_left', 'gang_center', 'gang_right', 'pickup_gang']; const laneW = LANES_X[1] - LANES_X[0]; keys.forEach((k) => { const src = this.textures.exists(k) ? this.textures.get(k).getSourceImage() : null; const g = this.add.image(-300, this.scale.height + 200, k).setDepth(7).setVisible(false); if (src) g.setScale((laneW * 0.7) / src.width); g._bobPhase = Math.random() * Math.PI * 2; g._wobblePhase = Math.random() * Math.PI * 2; this.gangGroup.push(g); }); }
+  _cleanupAll() {
+    this.chaseSM.reset();
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    if (this._spawnTimer) this._spawnTimer.remove(false);
+    if (this.dustEmitter) { this.dustEmitter.stop(); this.dustEmitter.destroy(); this.dustEmitter = null; }
+  }
+  _applyTheme() {
+    const theme = this.cfg.theme || 'city';
+    const tintMap = { city: 0xffffff, market: 0xfff5e6, school: 0xf0fff0, flowers: 0xe8ffe8, dusk: 0x99aacc };
+    this._roadTint = tintMap[theme] || 0xffffff;
+    const gradeMap = { city: 0xfff2cc, market: 0xffd9a6, school: 0xd8f5dc, flowers: 0xe0ffe0, dusk: 0x6b7fa3 };
+    this._gradeColor = gradeMap[theme] || 0xffffff;
+    this._gradeAlpha = theme === 'dusk' ? 0.14 : 0.05;
+  }
+  _initProps() {
+    this.propGroup = [];
+    const keysByTheme = { city: ['flag_awning', 'sidewalk'], market: ['market_stall', 'flag_awning'], school: ['schoolchildren', 'sidewalk'], flowers: ['flower_strip', 'flag_tree'], dusk: ['flower_strip', 'flag_tree', 'market_stall'] };
+    this._propKeysPool = keysByTheme[this.cfg.theme] || ['flag_tree'];
+    this._lastPropKey = null;
+    for (let i = 0; i < 6; i++) {
+      const p = this.add.image(-300, -300, this._propKeysPool[0]).setDepth(2).setVisible(false);
+      p.shadow = this.add.image(-300, -300, 'shadow_soft').setDepth(1).setVisible(false).setAlpha(0.22);
+      p._propKey = null;
+      this.propGroup.push(p);
+    }
+    this._propSpawnT = 0;
+    this._propSpawnInterval = 2200;
+  }
+  _initGang() {
+    this.gangGroup = [];
+    const keys = ['gang_left', 'gang_center', 'gang_right', 'pickup_gang'];
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const laneW = L.lanesX[1] - L.lanesX[0];
+    keys.forEach((k) => {
+      const src = this.textures.exists(k) ? this.textures.get(k).getSourceImage() : null;
+      const g = this.add.image(-300, this.scale.height + 200, k).setDepth(7).setVisible(false);
+      if (src) g.setScale((laneW * 0.7) / src.width);
+      g._bobPhase = Math.random() * Math.PI * 2; g._wobblePhase = Math.random() * Math.PI * 2;
+      this.gangGroup.push(g);
+    });
+  }
   _forceChase() { if (this.chaseSM.getState() === CHASE_STATES.NORMAL && !this._levelComplete) this._startChase(); }
   _endChaseEarly() { if (this.chaseSM.getState() === CHASE_STATES.CHASED) this._endChaseSuccess(); }
-  _startChase() { this.chaseSM.startChase(this.cfg.chaseDuration); this.chaseText.setText('THE GANG IS CHASING!').setVisible(true); this.time.delayedCall(1500, () => this.chaseText.setVisible(false)); this.cameras.main.shake(250, 0.006); this.gangGroup.forEach((g, i) => { g.setVisible(true); g.setPosition(this.hero.x + (i - 1.5) * 55, this.scale.height + 80 + i * 25); }); }
-  _endChaseSuccess() { this.chaseSM.endChaseToNormal(CHASE_GRACE_MS); this._score += ESCAPE_BONUS; this.scoreText.setText(`Score: ${this._score}`); this.escapedText.setText(`ESCAPED! +${ESCAPE_BONUS}`).setVisible(true); this.time.delayedCall(1000, () => this.escapedText.setVisible(false)); }
-  _triggerGameOver(cause) { if (this.chaseSM.getState() === CHASE_STATES.GAME_OVER || this._frozen) return; this._deathCause = cause; this.chaseSM.setGameOver(); this._frozen = true; if (this._spawnTimer) this._spawnTimer.paused = true; this.gangGroup.forEach((g) => g.setVisible(false)); if (this.dustEmitter) this.dustEmitter.stop(); this.tweens.add({ targets: this.hero, angle: CRASH_SPIN_DEG, x: this.hero.x + 10, duration: CRASH_SPIN_MS, ease: 'Quad.easeOut' }); this.time.delayedCall(CRASH_SPIN_MS, () => this.cameras.main.flash(CRASH_WHITE_MS, 255, 255, 255)); this.time.delayedCall(CRASH_TOTAL_WAIT_MS, () => { this.cameras.main.fade(CRASH_FADE_MS, 0, 0, 0); this.cameras.main.once('camerafadeoutcomplete', () => { this.scene.start('GameOverScene', { level: this.level, finalScore: this._score, cause: this._deathCause }); }); }); }
-  _onLevelComplete() { if (this._levelComplete) return; this._levelComplete = true; this._frozen = true; if (this._spawnTimer) this._spawnTimer.paused = true; this.chaseSM.setGameOver(); this.gangGroup.forEach((g) => g.setVisible(false)); if (this.dustEmitter) this.dustEmitter.stop(); this._score += LEVEL_COMPLETE_BONUS; this.scoreText.setText(`Score: ${this._score}`); this.levelCompleteText.setText(`LEVEL ${this.level} COMPLETE!\n+${LEVEL_COMPLETE_BONUS}\nScore: ${this._score}`).setVisible(true); this.time.delayedCall(2000, () => { if (this.level >= 5) this.scene.start('EndingScene', { finalScore: this._score }); else this.scene.start('LevelIntroScene', { level: this.level + 1 }); }); }
-  createRoadTexture() { if (this.textures.exists('road_texture')) return; const W = this.scale.width; const H = 256; const g = this.make.graphics({ x: 0, y: 0, add: false }); g.fillStyle(0x2e3238, 1); g.fillRect(0, 0, W, H); for (let i = 0; i < 900; i++) { g.fillStyle(Phaser.Math.RND.pick([0x3a3f46, 0x282c31]), 0.35); g.fillRect(Phaser.Math.Between(0, W - 1), Phaser.Math.Between(0, H - 1), 2, 2); } const edgeL = LANES_X[0] - 48; const edgeR = LANES_X[3] + 48; g.fillStyle(0xdddddd, 0.9); g.fillRect(edgeL, 0, 5, H); g.fillRect(edgeR - 5, 0, 5, H); for (let l = 0; l < 3; l++) { const x = (LANES_X[l] + LANES_X[l + 1]) / 2; for (let y = 0; y < H; y += 64) g.fillRect(x - 3, y, 6, 32); } g.generateTexture('road_texture', W, H); g.destroy(); const gg = this.make.graphics({ x: 0, y: 0, add: false }); gg.fillStyle(0x6b8f4e, 1); gg.fillRect(0, 0, 160, H); for (let i = 0; i < 300; i++) { gg.fillStyle(Phaser.Math.RND.pick([0x7ba05b, 0x587a3c]), 0.5); gg.fillRect(Phaser.Math.Between(0, 159), Phaser.Math.Between(0, H - 1), 3, 3); } gg.generateTexture('grass_texture', 160, H); gg.destroy(); }
-  _drawLaneLines() { this.laneGraphics.clear(); this.laneGraphics.lineStyle(2, 0xffffff, 0.25); LANES_X.forEach((x) => { this.laneGraphics.beginPath(); this.laneGraphics.moveTo(x, 0); this.laneGraphics.lineTo(x, this.scale.height); this.laneGraphics.strokePath(); }); }
-  _initTrafficPool() { for (let i = 0; i < 24; i++) { const img = this.add.image(-100, -100, 'bus_kandy').setActive(false).setVisible(false).setDepth(6); img.shadow = this.add.image(-100, -100, 'shadow').setActive(false).setVisible(false).setDepth(5).setAlpha(0.45); img.trafficKey = null; img.vehicleSpeed = 0; img.lane = -1; img._hitId = i; this.trafficGroup.add(img); } }
+  _startChase() {
+    this.chaseSM.startChase(this.cfg.chaseDuration);
+    this.chaseText.setText('THE GANG IS CHASING!').setVisible(true);
+    this.time.delayedCall(1500, () => this.chaseText.setVisible(false));
+    this.cameras.main.shake(250, 0.006);
+    try { if (this.sound && this.cache.audio.exists('gang_siren')) { this.sound.stopByKey('gang_siren'); this.sound.play('gang_siren', { loop: true, volume: 0.5 }); } } catch(e) {}
+    this.gangGroup.forEach((g, i) => { g.setVisible(true); g.setPosition(this.hero.x + (i - 1.5) * 55, this.scale.height + 80 + i * 25); });
+  }
+  _endChaseSuccess() {
+    this.chaseSM.endChaseToNormal(CHASE_GRACE_MS);
+    this._score += ESCAPE_BONUS; this.scoreText.setText(`Score: ${this._score}`);
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    this._playSfx('escaped');
+    this.escapedText.setText(`ESCAPED! +${ESCAPE_BONUS}`).setVisible(true);
+    this.time.delayedCall(1000, () => this.escapedText.setVisible(false));
+  }
+  _triggerGameOver(cause) {
+    if (this.chaseSM.getState() === CHASE_STATES.GAME_OVER || this._frozen) return;
+    this._deathCause = cause; this.chaseSM.setGameOver(); this._frozen = true;
+    if (this._spawnTimer) this._spawnTimer.paused = true;
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    this._playSfx('crash');
+    this.gangGroup.forEach((g) => g.setVisible(false));
+    if (this.dustEmitter) this.dustEmitter.stop();
+    this.tweens.add({ targets: this.hero, angle: CRASH_SPIN_DEG, x: this.hero.x + 10, duration: CRASH_SPIN_MS, ease: 'Quad.easeOut' });
+    this.time.delayedCall(CRASH_SPIN_MS, () => this.cameras.main.flash(CRASH_WHITE_MS, 255, 255, 255));
+    this.time.delayedCall(CRASH_TOTAL_WAIT_MS, () => { this.cameras.main.fade(CRASH_FADE_MS, 0, 0, 0); this.cameras.main.once('camerafadeoutcomplete', () => { this.scene.start('GameOverScene', { level: this.level, finalScore: this._score, cause: this._deathCause }); }); });
+  }
+  _onLevelComplete() {
+    if (this._levelComplete) return;
+    this._levelComplete = true; this._frozen = true;
+    if (this._spawnTimer) this._spawnTimer.paused = true;
+    this.chaseSM.setGameOver();
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    this._playSfx('level_complete');
+    this.gangGroup.forEach((g) => g.setVisible(false));
+    if (this.dustEmitter) this.dustEmitter.stop();
+    this._score += LEVEL_COMPLETE_BONUS; this.scoreText.setText(`Score: ${this._score}`);
+    this.levelCompleteText.setText(`LEVEL ${this.level} COMPLETE!\n+${LEVEL_COMPLETE_BONUS}\nScore: ${this._score}`).setVisible(true);
+    this.time.delayedCall(2000, () => { if (this.level >= 5) this.scene.start('EndingScene', { finalScore: this._score }); else this.scene.start('LevelIntroScene', { level: this.level + 1 }); });
+  }
+  _createShadowTexture() {
+    if (this.textures.exists('shadow_soft')) return;
+    const g = this.make.graphics({ x: 0, y: 0, add: false });
+    g.fillStyle(0x000000, 0.35);
+    g.fillEllipse(40, 20, 80, 40);
+    g.generateTexture('shadow_soft', 80, 40);
+    g.destroy();
+  }
+
+  createRoadTexture() {
+    // Pure texture factory: builds (or reuses) the road texture for the current play area width
+    // and returns its key. It must never touch this.road - a restart can leave this.road pointing
+    // at a TileSprite that was already destroyed by the previous shutdown.
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const W = Math.max(64, Math.floor(L.playRect.width));
+    const key = `road_texture_${W}`;
+    if (this.textures.exists(key)) {
+      this._roadTexKey = key;
+      return key;
+    }
+    const H = 256;
+    const g = this.make.graphics({ x: 0, y: 0, add: false });
+    g.fillStyle(0x2e3238, 1);
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 1200; i++) {
+      const c = Phaser.Math.RND.pick([0x3a3f46, 0x282c31, 0x333840]);
+      g.fillStyle(c, Phaser.Math.FloatBetween(0.12, 0.4));
+      g.fillRect(Phaser.Math.Between(0, W - 1), Phaser.Math.Between(0, H - 1), Phaser.Math.Between(1, 3), Phaser.Math.Between(1, 3));
+    }
+    // positions in texture space: map from layout (relative to playRect.left) to 0..W
+    const edgeL = L.edgeL - L.playRect.left;
+    const edgeR = L.edgeR - L.playRect.left;
+    const lanesX = L.lanesX.map(x => x - L.playRect.left);
+    g.fillStyle(0x8a8a82, 1);
+    g.fillRect(edgeL - 10, 0, 10, H);
+    g.fillRect(edgeR, 0, 10, H);
+    g.fillStyle(0xbdbdb5, 0.6);
+    g.fillRect(edgeL - 10, 0, 2, H);
+    g.fillRect(edgeR + 8, 0, 2, H);
+    g.fillStyle(0x4a4a44, 0.5);
+    g.fillRect(edgeL - 2, 0, 2, H);
+    g.fillRect(edgeR, 0, 2, H);
+    g.fillStyle(0xeeeeee, 0.95);
+    g.fillRect(edgeL, 0, 4, H);
+    g.fillRect(edgeR - 4, 0, 4, H);
+    for (let l = 0; l < 3; l++) {
+      const x = (lanesX[l] + lanesX[l + 1]) / 2;
+      for (let y = 0; y < H; y += 64) {
+        g.fillStyle(0xd8d8d8, Phaser.Math.FloatBetween(0.55, 0.9));
+        g.fillRect(x - 3, y + Phaser.Math.Between(0, 2), 6, 28);
+      }
+    }
+    g.generateTexture(key, W, H);
+    g.destroy();
+    this._roadTexKey = key;
+    // grass textures (once)
+    if (!this.textures.exists('grass_texture')) {
+      const gg = this.make.graphics({ x: 0, y: 0, add: false });
+      gg.fillStyle(0x6b8f4e, 1);
+      gg.fillRect(0, 0, 160, H);
+      for (let i = 0; i < 500; i++) {
+        const c = Phaser.Math.RND.pick([0x7ba05b, 0x587a3c, 0x6f9950, 0x4f6f38]);
+        gg.fillStyle(c, Phaser.Math.FloatBetween(0.3, 0.7));
+        gg.fillRect(Phaser.Math.Between(0, 159), Phaser.Math.Between(0, H - 1), Phaser.Math.Between(2, 5), Phaser.Math.Between(2, 5));
+      }
+      for (let i = 0; i < 80; i++) {
+        gg.fillStyle(Phaser.Math.RND.pick([0xffe082, 0xffffff, 0x8d6e63]), 0.6);
+        gg.fillCircle(Phaser.Math.Between(5, 155), Phaser.Math.Between(0, H - 1), Phaser.Math.Between(1, 2));
+      }
+      gg.generateTexture('grass_texture', 160, H);
+      gg.destroy();
+    }
+    if (!this.textures.exists('grass_edge_tex')) {
+      const ge = this.make.graphics({ x: 0, y: 0, add: false });
+      ge.fillStyle(0x5a7a42, 1);
+      ge.fillRect(0, 0, 24, H);
+      for (let i = 0; i < 120; i++) { ge.fillStyle(0x4e6b38, 0.5); ge.fillRect(Phaser.Math.Between(0, 23), Phaser.Math.Between(0, H - 1), 3, 3); }
+      ge.generateTexture('grass_edge_tex', 24, H);
+      ge.destroy();
+    }
+    return key;
+  }
+  _drawLaneLines() {
+    this.laneGraphics.clear();
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    this.laneGraphics.lineStyle(2, 0xffffff, 0.25);
+    L.lanesX.forEach((x) => { this.laneGraphics.beginPath(); this.laneGraphics.moveTo(x, 0); this.laneGraphics.lineTo(x, this.scale.height); this.laneGraphics.strokePath(); });
+  }
+  _initTrafficPool() { for (let i = 0; i < 24; i++) { const img = this.add.image(-100, -100, 'bus_kandy').setActive(false).setVisible(false).setDepth(6); img.shadow = this.add.image(-100, -100, 'shadow_soft').setActive(false).setVisible(false).setDepth(5).setAlpha(0.35); img.trafficKey = null; img.vehicleSpeed = 0; img.lane = -1; img._hitId = i; this.trafficGroup.add(img); } }
   _pickTrafficKey() { const allowed = this.cfg.variety || ['cars_tuktuks', 'buses', 'motorcycles']; const entries = Object.entries(TRAFFIC_TYPES).filter(([, v]) => allowed.includes(v.group)); const pool = entries.length ? entries : Object.entries(TRAFFIC_TYPES); const total = pool.reduce((s, [, v]) => s + v.weight, 0); let r = Phaser.Math.FloatBetween(0, total); for (const [key, v] of pool) { r -= v.weight; if (r <= 0) return key; } return pool[0][0]; }
   spawnTrafficRow(forceSingle = false) { const maxB = this.cfg.maxBlocked || 2; const maxBlocked = forceSingle ? 1 : (this._lastRowBlockedCount >= maxB ? Phaser.Math.Between(1, Math.max(1, maxB - 1)) : Phaser.Math.Between(1, maxB)); const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2, 3]).slice(0, Math.min(maxBlocked, 3)); lanes.forEach((lane) => this._spawnVehicle(lane, this._pickTrafficKey())); this._lastRowBlockedCount = lanes.length; this._currentSpawnInterval = this.cfg.spawnRate * Phaser.Math.FloatBetween(1 - SPAWN_INTERVAL_VARIATION, 1 + SPAWN_INTERVAL_VARIATION); if (this._spawnTimer) this._spawnTimer.delay = this._currentSpawnInterval; }
-  _spawnVehicle(lane, key, y = -120) { const v = this.trafficGroup.getFirstDead(false); if (!v || !this.textures.exists(key)) return null; const src = this.textures.get(key).getSourceImage(); const laneW = LANES_X[1] - LANES_X[0]; const scale = (laneW * TRAFFIC_TYPES[key].laneWidthFrac) / src.width; v.setTexture(key).setScale(scale).setPosition(LANES_X[lane], y).setActive(true).setVisible(true).setAngle(0).setAlpha(1); v.lane = lane; v.trafficKey = key; v.vehicleSpeed = this.scrollSpeed + TRAFFIC_TYPES[key].speedMul; v.shadow.setTexture('shadow').setScale(scale * 0.9 * 0.6).setPosition(LANES_X[lane], y + v.displayHeight * 0.3).setActive(true).setVisible(true); this._seenVehicles.delete(v._hitId); this._totalSpawned++; return v; }
+  _spawnVehicle(lane, key, y = -120) {
+    const v = this.trafficGroup.getFirstDead(false);
+    if (!v || !this.textures.exists(key)) return null;
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const src = this.textures.get(key).getSourceImage();
+    const laneW = L.lanesX[1] - L.lanesX[0];
+    const scale = (laneW * TRAFFIC_TYPES[key].laneWidthFrac) / src.width;
+    v.setTexture(key).setScale(scale).setPosition(L.lanesX[lane], y).setActive(true).setVisible(true).setAngle(0).setAlpha(1);
+    v.lane = lane; v.trafficKey = key;
+    v.vehicleSpeed = this.scrollSpeed + TRAFFIC_TYPES[key].speedMul;
+    const sw = (v.displayWidth * 0.8) / 80;
+    const sh = (v.displayHeight * 0.22) / 40;
+    v.shadow.setTexture('shadow_soft').setScale(sw, sh).setPosition(L.lanesX[lane] + 2 * L.scale, y + v.displayHeight * 0.34).setActive(true).setVisible(true);
+    this._seenVehicles.delete(v._hitId); this._totalSpawned++; return v;
+  }
   _queueLane(dir) { if (dir === 0 || this._frozen || this._levelComplete) return; if (this._tweening) { this._bufferedInput = dir; return; } this._changeLane(dir); }
-  _changeLane(dir) { const next = this.currentLane + dir; if (next < 0 || next >= LANES_X.length) { this._bump(dir); return; } this.currentLane = next; this._tweening = true; const targetX = LANES_X[next]; this.tweens.add({ targets: [this.hero, this.heroShadow], x: targetX, duration: LANE_TWEEN_MS, ease: 'Sine.easeInOut', onUpdate: () => { const tw = this.tweens.getTweensOf(this.hero)[0]; const p = tw ? tw.progress : 0; const ang = Math.sin(p * Math.PI) * HERO_TILT_DEG * dir; this.hero.setAngle(ang); this.hero.setScale(this._heroBaseScaleX * (1 - 0.04 * Math.sin(p * Math.PI)), this._heroBaseScaleY * (1 + 0.04 * Math.sin(p * Math.PI))); }, onComplete: () => { this.hero.setAngle(0); this.hero.setScale(this._heroBaseScaleX, this._heroBaseScaleY); this._tweening = false; if (this._bufferedInput !== 0) { const d = this._bufferedInput; this._bufferedInput = 0; this._changeLane(d); } } }); }
-  _bump(dir) { const ox = this.hero.x; this.tweens.add({ targets: this.hero, x: ox + dir * 8, duration: 70, yoyo: true, ease: 'Sine.easeInOut', onComplete: () => this.hero.setX(ox) }); }
+  _changeLane(dir) {
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const next = this.currentLane + dir;
+    if (next < 0 || next >= L.lanesX.length) { this._bump(dir); return; }
+    this.currentLane = next; this._tweening = true;
+    const targetX = L.lanesX[next];
+    this.tweens.add({
+      targets: this.hero, x: targetX, duration: LANE_TWEEN_MS, ease: 'Sine.easeInOut',
+      onUpdate: () => {
+        const tw = this.tweens.getTweensOf(this.hero)[0];
+        const p = tw ? tw.progress : 0;
+        const ang = Math.sin(p * Math.PI) * HERO_TILT_DEG * dir;
+        this.hero.setAngle(ang);
+        this.hero.setScale(this._heroBaseScaleX * (1 - 0.04 * Math.sin(p * Math.PI)), this._heroBaseScaleY * (1 + 0.04 * Math.sin(p * Math.PI)));
+        this.heroShadow.x = this.hero.x + 2 * L.scale;
+        this.heroShadow.y = this._heroBaseY + 36 * L.scale;
+      },
+      onComplete: () => {
+        this.hero.setAngle(0);
+        this.hero.setScale(this._heroBaseScaleX, this._heroBaseScaleY);
+        this.heroShadow.x = this.hero.x + 2 * L.scale;
+        this.heroShadow.y = this._heroBaseY + 36 * L.scale;
+        this._tweening = false;
+        if (this._bufferedInput !== 0) { const d = this._bufferedInput; this._bufferedInput = 0; this._changeLane(d); }
+      }
+    });
+    this.tweens.add({ targets: this.heroShadow, x: targetX + 2 * L.scale, duration: LANE_TWEEN_MS, ease: 'Sine.easeInOut' });
+  }
+  _bump(dir) {
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const ox = this.hero.x;
+    this.tweens.add({ targets: this.hero, x: ox + dir * 8 * L.scale, duration: 70, yoyo: true, ease: 'Sine.easeInOut', onUpdate: () => { this.heroShadow.x = this.hero.x + 2 * L.scale; }, onComplete: () => { this.hero.setX(ox); this.heroShadow.x = ox + 2 * L.scale; } });
+  }
   update(time, delta) {
     const dt = delta / 1000; const dtMs = delta;
     if (!this._frozen && !this._levelComplete) {
@@ -150,16 +485,77 @@ export default class GameScene extends Phaser.Scene {
       const pts = Math.floor(this._distanceAccum / 10) * SCORE_PER_10PX;
       if (pts > 0) { this._score += pts; this._distanceAccum -= pts / SCORE_PER_10PX * 10; this.scoreText.setText(`Score: ${this._score}`); }
       this._propSpawnT += dtMs;
-      if (this._propSpawnT > 2200) { this._propSpawnT = 0; const free = this.propGroup.find((p) => !p.visible); if (free && free._propKey && this.textures.exists(free._propKey)) { const side = Math.random() < 0.5 ? 'left' : 'right'; const x = side === 'left' ? Phaser.Math.Between(10, LANES_X[0] - 80) : Phaser.Math.Between(LANES_X[3] + 80, this.scale.width - 20); free.setTexture(free._propKey); const src = this.textures.get(free._propKey).getSourceImage(); if (src) free.setScale(Math.min(1, 120 / src.width)); free.setPosition(x, -80).setVisible(true); } }
+      if (this._propSpawnT > this._propSpawnInterval) {
+        this._propSpawnT = 0;
+        this._propSpawnInterval = Phaser.Math.Between(1800, 2800);
+        const free = this.propGroup.find((p) => !p.visible);
+        if (free) {
+          // pick key different from last
+          let k = Phaser.Utils.Array.GetRandom(this._propKeysPool || ['flag_tree']);
+          if (this._propKeysPool && this._propKeysPool.length > 1) {
+            let tries = 0;
+            while (k === this._lastPropKey && tries < 6) { k = Phaser.Utils.Array.GetRandom(this._propKeysPool); tries++; }
+          }
+          this._lastPropKey = k;
+          if (!this.textures.exists(k)) k = this._propKeysPool[0];
+          const side = Math.random() < 0.5 ? 'left' : 'right';
+          const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+          const x = side === 'left' ? Phaser.Math.Between(10, Math.max(10, L.edgeL - 160 * L.scale)) : Phaser.Math.Between(Math.min(this.scale.width - 10, L.edgeR + 160 * L.scale), this.scale.width - 10);
+          free.setTexture(k);
+          free._propKey = k;
+          const src = this.textures.get(k).getSourceImage();
+          const baseS = src ? Math.min(1, 120 / src.width) : 1;
+          const s = baseS * Phaser.Math.FloatBetween(0.85, 1.15);
+          free.setScale(s);
+          free.setPosition(x, -90).setVisible(true);
+          if (free.shadow) {
+            free.shadow.setPosition(x + 3, -90 + (free.displayHeight || 60) * 0.4);
+            free.shadow.setScale((free.displayWidth * 0.7) / 80, (free.displayHeight * 0.15) / 40);
+            free.shadow.setVisible(true);
+          }
+        }
+      }
       if (this.levelElapsed >= (this.cfg.lengthSec || 60)) this._onLevelComplete();
     }
-    this.propGroup.forEach((p) => { if (!p.visible) return; p.y += (this.scrollSpeed || this.baseSpeed) * dt * 0.6; if (p.y > this.scale.height + 120) p.setVisible(false); });
+    // speed streaks
+    if (this._streakGfx) {
+      if (this._animQuality !== 'low' && !this._frozen && !this._levelComplete) {
+        this._streakGfx.clear();
+        const spd = this.scrollSpeed || this.baseSpeed;
+        const intensity = Math.min(0.35, Math.max(0, (spd - 200) / 400));
+        if (intensity > 0.02) {
+          this._streakGfx.fillStyle(0xffffff, intensity * 0.5);
+          const Ls = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+          const edgeL = Ls.edgeL;
+          const edgeR = Ls.edgeR;
+          for (let i = 0; i < 5; i++) {
+            const y = (time * 0.4 + i * 220) % (this.scale.height + 40) - 20;
+            this._streakGfx.fillRect(edgeL - 14 * Ls.scale, y, 2 * Ls.scale, 26 * Ls.scale);
+            this._streakGfx.fillRect(edgeR + 12 * Ls.scale, y + 80, 2 * Ls.scale, 26 * Ls.scale);
+          }
+        }
+      } else {
+        this._streakGfx.clear();
+      }
+    }
+
+    this.propGroup.forEach((p) => {
+      if (!p.visible) return;
+      p.y += (this.scrollSpeed || this.baseSpeed) * dt * 0.6;
+      if (p.shadow) { p.shadow.x = p.x + 3; p.shadow.y = p.y + (p.displayHeight || 60) * 0.4; }
+      if (p.y > this.scale.height + 120) { p.setVisible(false); if (p.shadow) p.shadow.setVisible(false); }
+    });
     // hero bounce
     if (!this._frozen && !this._levelComplete && this._animQuality === 'high' && !this._tweening) {
       const bob = Math.sin(time * 0.001 * HERO_BOUNCE_BASE_HZ * (this.scrollSpeed / this.baseSpeed)) * HERO_BOUNCE_AMP;
       this.hero.y = this._heroBaseY + bob;
-      this.heroShadow.y = this._heroBaseY + 34 + bob * 0.5;
-    } else if (!this._tweening) { this.hero.y = this._heroBaseY; this.heroShadow.y = this._heroBaseY + 34; }
+      this.heroShadow.y = this._heroBaseY + 36 + bob * 0.5;
+      this.heroShadow.x = this.hero.x + 2;
+    } else if (!this._tweening) {
+      this.hero.y = this._heroBaseY;
+      this.heroShadow.y = this._heroBaseY + 36;
+      this.heroShadow.x = this.hero.x + 2;
+    }
     // dust
     if (this.dustEmitter && this._animQuality === 'high' && !this._frozen && !this._levelComplete) {
       this.dustEmitter.setPosition(this.hero.x, this.hero.y + this.hero.displayHeight * 0.35);
@@ -169,7 +565,12 @@ export default class GameScene extends Phaser.Scene {
 
     const active = this.trafficGroup.getChildren().filter((v) => v.active);
     if (!this._frozen && !this._levelComplete) {
-      active.forEach((v) => { v.y += v.vehicleSpeed * dt; v.shadow.y = v.y + v.displayHeight * 0.3; if (v.y - v.displayHeight > this.scale.height + 40) { this._seenVehicles.delete(v._hitId); v.setActive(false).setVisible(false).setPosition(-100, -100); v.shadow.setActive(false).setVisible(false).setPosition(-100, -100); v.trafficKey = null; v.lane = -1; } });
+      active.forEach((v) => {
+        v.y += v.vehicleSpeed * dt;
+        v.shadow.x = v.x + 2;
+        v.shadow.y = v.y + v.displayHeight * 0.34;
+        if (v.y - v.displayHeight > this.scale.height + 40) { this._seenVehicles.delete(v._hitId); v.setActive(false).setVisible(false).setPosition(-100, -100); v.shadow.setActive(false).setVisible(false).setPosition(-100, -100); v.trafficKey = null; v.lane = -1; }
+      });
     }
     const chaseEvt = this.chaseSM.update(dtMs);
     if (chaseEvt === 'CHASE_EXPIRED') this._endChaseSuccess();
@@ -222,6 +623,14 @@ export default class GameScene extends Phaser.Scene {
     this._pauseOverlay.add([bg,t,resumeBtn,muteTxt]);
   }
   _hidePauseOverlay() { if(this._pauseOverlay){this._pauseOverlay.destroy();this._pauseOverlay=null;} }
+  _playSfx(key, opts = {}) {
+    try {
+      if (this._muted) return;
+      if (this.sound && this.cache && this.cache.audio && this.cache.audio.exists(key)) {
+        this.sound.play(key, opts);
+      }
+    } catch (e) {}
+  }
 }
 
 

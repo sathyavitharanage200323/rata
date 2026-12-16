@@ -22,9 +22,12 @@ export default class StoryScene extends Phaser.Scene {
     this.load.on('loaderror', (file) => {
       const key = file?.key;
       const src = file?.src || file?.url || '(unknown)';
+      if (key && AUDIO_KEYS && AUDIO_KEYS.includes(key)) {
+        console.warn(`[StoryScene] audio ${key} is invalid/missing, using placeholder`);
+        return;
+      }
       console.warn(`[StoryScene] Failed to load asset. key="${key}" src="${src}"`);
       if (!key) return;
-      if (AUDIO_KEYS.includes(key)) return;
       let color = 0xe53935;
       if (['level1', 'level2', 'level3', 'level4', 'level5', 'gameover', 'end'].includes(key)) color = 0x1e88e5;
       else if (['flag_tree', 'market_stall', 'schoolchildren', 'flower_strip', 'flag_awning', 'sidewalk', 'bg_traffic', 'bg_chase', 'shadow'].includes(key)) color = 0x43a047;
@@ -67,7 +70,8 @@ export default class StoryScene extends Phaser.Scene {
     this.load.image('sidewalk', 'assets/sri_lanka_traffic_game_assets/environment/left_sidewalk_and_pedestrians.png');
     this.load.image('bg_traffic', 'assets/sri_lanka_traffic_game_assets/backgrounds/full_traffic_scene.png');
     this.load.image('bg_chase', 'assets/traffic_chase_sprite_pack/background/full_traffic_chase_scene.png');
-    AUDIO_KEYS.forEach((k) => { this.load.audio(k, [`assets/audio/${k}.mp3`, `assets/audio/${k}.ogg`]); });
+    const audioAssets = this.registry.get('audioAssets') || {};
+    AUDIO_KEYS.forEach((k) => { if (audioAssets[k]) this.load.audio(k, audioAssets[k]); });
 
     this.load.start();
   }
@@ -75,27 +79,48 @@ export default class StoryScene extends Phaser.Scene {
   create() {
     this.cameras.main.setBackgroundColor('#000000');
     const keys = ['sence1', 'sence2', 'sence3'];
+    this._storyKeys = keys;
     this._storyIndex = 0;
+    this._storyBackdrop = this.add.image(this.scale.width / 2, this.scale.height / 2, keys[0]).setAlpha(0.35).setTint(0x333333).setDepth(-1);
     this._storyImage = this.add.image(this.scale.width / 2, this.scale.height / 2, keys[0]).setAlpha(0);
+    this._fitBackdrop(keys[0]);
     this._fitImage(this._storyImage, keys[0]);
 
-    const skipText = this.add.text(this.scale.width / 2, this.scale.height - 40, 'tap to skip', { fontSize: '18px', color: '#ffffff' }).setOrigin(0.5).setAlpha(0.6);
-    this.tweens.add({ targets: skipText, alpha: { from: 0.3, to: 0.8 }, duration: 900, yoyo: true, repeat: -1 });
+    this._skipText = this.add.text(this.scale.width / 2, this.scale.height - 40, 'tap to skip', { fontSize: '18px', color: '#ffffff' }).setOrigin(0.5).setAlpha(0.6);
+    this.tweens.add({ targets: this._skipText, alpha: { from: 0.3, to: 0.8 }, duration: 900, yoyo: true, repeat: -1 });
 
     const barWidth = Math.min(520, this.scale.width - 40);
     const barHeight = 6;
-    const barX = (this.scale.width - barWidth) / 2;
-    const barY = this.scale.height - 18;
-    const barBg = this.add.graphics(); barBg.fillStyle(0x333333, 1); barBg.fillRect(barX, barY, barWidth, barHeight);
-    const barFill = this.add.graphics();
-    this.load.on('progress', (v) => { barFill.clear(); barFill.fillStyle(0x4caf50, 1); barFill.fillRect(barX, barY, barWidth * v, barHeight); });
+    this._barX = (this.scale.width - barWidth) / 2;
+    this._barY = this.scale.height - 18;
+    this._barW = barWidth; this._barH = barHeight;
+    const barBg = this.add.graphics(); barBg.fillStyle(0x333333, 1); barBg.fillRect(this._barX, this._barY, barWidth, barHeight);
+    this._barFill = this.add.graphics();
+    this.load.on('progress', (v) => { if (!this._barFill) return; this._barFill.clear(); this._barFill.fillStyle(0x4caf50, 1); this._barFill.fillRect(this._barX, this._barY, barWidth * v, barHeight); });
 
     const advance = () => { if (this._skipping) return; this._skipping = true; this._playNext(keys); };
     this.input.on('pointerdown', advance);
     this.input.keyboard?.on('keydown-SPACE', advance);
     this.input.keyboard?.on('keydown-ENTER', advance);
 
+    this.scale.on('resize', this._onResizeStory, this);
+    this.events.once('shutdown', () => this.scale.off('resize', this._onResizeStory, this));
+
     this._playSequence(keys);
+  }
+
+  _onResizeStory(gameSize) {
+    const w = gameSize?.width ?? this.scale.width;
+    const h = gameSize?.height ?? this.scale.height;
+    if (this._storyImage && this._storyKeys && this._storyKeys[this._storyIndex]) {
+      this._storyImage.setPosition(w/2, h/2);
+      this._fitImage(this._storyImage, this._storyKeys[this._storyIndex]);
+      this._fitBackdrop(this._storyKeys[this._storyIndex]);
+    }
+    if (this._skipText) this._skipText.setPosition(w/2, h-40);
+    if (this._barFill) {
+      this._barX = (w - this._barW) / 2; this._barY = h - 18;
+    }
   }
 
   _fitImage(img, key) {
@@ -105,12 +130,20 @@ export default class StoryScene extends Phaser.Scene {
     const scale = Math.min(this.scale.width / src.width, this.scale.height / src.height);
     img.setScale(scale);
   }
+  _fitBackdrop(key) {
+    if (!this._storyBackdrop || !this.textures.exists(key)) return;
+    const src = this.textures.get(key).getSourceImage();
+    if (!src) return;
+    const s = Math.max(this.scale.width / src.width, this.scale.height / src.height);
+    this._storyBackdrop.setTexture(key).setScale(s).setPosition(this.scale.width/2, this.scale.height/2);
+  }
 
   _playSequence(keys) {
     if (this._storyIndex >= keys.length) { this._goNext(); return; }
     const key = keys[this._storyIndex];
     this._storyImage.setTexture(key);
     this._fitImage(this._storyImage, key);
+    this._fitBackdrop(key);
     this._skipping = false;
     this.tweens.add({ targets: this._storyImage, alpha: 1, duration: 600, onComplete: () => {
       this.time.delayedCall(3000, () => {
@@ -125,7 +158,7 @@ export default class StoryScene extends Phaser.Scene {
     this._storyIndex++;
     if (this._storyIndex >= keys.length) { this._storyImage.setAlpha(0); this._goNext(); return; }
     const key = keys[this._storyIndex];
-    this._storyImage.setTexture(key); this._fitImage(this._storyImage, key); this._storyImage.setAlpha(1);
+    this._storyImage.setTexture(key); this._fitImage(this._storyImage, key); this._fitBackdrop(key); this._storyImage.setAlpha(1);
     this._skipping = false;
     this.time.delayedCall(3000, () => { this.tweens.add({ targets: this._storyImage, alpha: 0, duration: 600, onComplete: () => { this._storyIndex++; this._playSequence(keys); } }); });
   }

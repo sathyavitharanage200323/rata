@@ -1,4 +1,7 @@
-﻿export default class BootScene extends Phaser.Scene {
+﻿import { AUDIO_KEYS } from '../config.js';
+import { probeAudioAssets } from '../audioAssets.js';
+
+export default class BootScene extends Phaser.Scene {
   constructor() {
     super('BootScene');
   }
@@ -42,6 +45,16 @@
   }
 
   create() {
-    this.scene.start('StoryScene');
+    // Only queue audio files that really exist and really are audio: missing files answered by
+    // the dev server's SPA fallback (index.html) make Phaser log decode errors for every key.
+    probeAudioAssets(AUDIO_KEYS)
+      .then(({ valid, invalid }) => {
+        this.registry.set('audioAssets', valid);
+        invalid.forEach((key) => {
+          console.warn(`[audio] ${key}: no valid .mp3/.ogg/.wav found - using placeholder (silent)`);
+        });
+      })
+      .catch(() => { this.registry.set('audioAssets', {}); })
+      .finally(() => this.scene.start('StoryScene'));
   }
 }

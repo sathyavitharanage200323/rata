@@ -34,11 +34,17 @@ Place audio files in `public/assets/audio/` (or `assets/audio/` source tree copi
 
 ## Optimize script
 
-Not yet implemented in this repo. A future `npm run optimize` could use `sharp` to generate WebP/optimized copies into a build folder (see Step 13 plan).
+Run:
+```bash
+npm install
+npm run optimize
+```
+This writes optimized copies of `public/assets/*` to `public/assets-optimized/` (originals under `rata/assets/` and `public/assets/` are unchanged). Review outputs, then manually swap/copy into `public/assets` if you want to use them (update any paths only if filenames change).
 
 ## Controls (summary)
 
 - Move lanes: Left/Right or A/S, swipe/touch drag
 - Pause: P or Esc (in-game)
 - Mute: M
+- Fullscreen: F (toggle)
 - Debug: `?debug=1` then D/H/L/Q etc. (see in-game behavior)
