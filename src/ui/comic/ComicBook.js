@@ -122,6 +122,20 @@ export class ComicBook {
     return this.contents.get(id);
   }
 
+  // Remove a screen's container (used when its controller scene shuts down).
+  detach(id) {
+    const c = this.contents.get(id);
+    if (c) {
+      if (c.scene) c.destroy();
+      this.contents.delete(id);
+    }
+    const tw = this._idleTweens.get(id);
+    if (tw) {
+      try { tw.remove(); } catch (e) {}
+      this._idleTweens.delete(id);
+    }
+  }
+
   // Fit the panel into the window with a margin (contain) or fill it (cover).
   fitFor(panel, opts = {}) {
     const w = this.scene.scale.width;

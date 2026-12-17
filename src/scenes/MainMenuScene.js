@@ -1,8 +1,11 @@
 import Phaser from 'phaser';
 import { createBlurredCover } from '../sceneBackground.js';
-import { loadSettings, saveSettings, hasVibration, playUIClick } from '../uiSettings.js';
+import { loadSettings, saveSettings, hasVibration, playUIClick, setMusic, setSfx, setVibration, setLang, setReduceMotion } from '../uiSettings.js';
 import { uiIconKey } from '../uiIcons.js';
 import { roundedRectPath, fitIcon } from '../uiDraw.js';
+import { COMIC } from '../config.js';
+import { isClassicMode } from '../ui/comic/ComicBook.js';
+import { speechBubble, captionBox, inkButton } from '../ui/comic/comicDraw.js';
 
 const FONT_UI = "'Segoe UI', 'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 const FONT_TITLE = "'Noto Sans Sinhala', 'Iskoola Pota', 'Nirmala UI', 'Segoe UI', sans-serif";
@@ -13,6 +16,14 @@ export default class MainMenuScene extends Phaser.Scene {
   }
 
   create() {
+    this.settings = loadSettings();
+    this._comic = isClassicMode() ? null : this.scene.get('ComicScene');
+    if (this._comic) this._createComic();
+    else this._createClassic();
+  }
+
+  // Classic flow (?classic=1) - unchanged pre-comic UI.
+  _createClassic() {
     this.settings = loadSettings();
     this._panel = null;
     this._panelRebuildTimer = null;
@@ -186,6 +197,7 @@ export default class MainMenuScene extends Phaser.Scene {
   }
 
   _refreshBottomRow() {
+    if (!this._bottomBtns) return;
     const s = loadSettings();
     this.settings = s;
     const music = this._bottomBtns.find((b) => b.def.id === 'music');
@@ -512,5 +524,275 @@ export default class MainMenuScene extends Phaser.Scene {
 
     if (this._fullscreenBtn) this._fullscreenBtn.setPosition(w - 44, 44);
     if (this._tapHint) this._tapHint.setPosition(w / 2, bottomY - 44);
+  }
+
+  // ---------- comic menu (Step 22, phase 2) ----------
+
+  _createComic() {
+    this._currentPanel = 'menu';
+    const comic = /** @type {any} */ (this._comic);
+    if (comic.book) {
+      this._comicReady();
+    } else {
+      comic.events.once('create', () => this._comicReady());
+      // ScenePlugin#launch exists at runtime but is missing from phaser.d.ts 3.90
+      /** @type {any} */ (this.scene).launch('ComicScene');
+    }
+  }
+
+  _comicReady() {
+    const comic = /** @type {any} */ (this._comic);
+    this._book = comic.book;
+    if (!this._book) return;
+    if (!this._comicBuilt) {
+      this._comicBuilt = true;
+      this._buildComicMenu();
+      this.events.once('shutdown', () => this._destroyComicMenu());
+    }
+    this._currentPanel = this._currentPanel || 'menu';
+    this._book.goTo(this._currentPanel);
+
+    this.input.keyboard?.on('keydown-ENTER', () => this._comicPrimary());
+    this.input.keyboard?.on('keydown-ESC', () => { if (this._currentPanel !== 'menu') this._comicTravel('menu'); });
+    this.input.keyboard?.on('keydown-LEFT', () => this._comicCyclePanel(-1));
+    this.input.keyboard?.on('keydown-RIGHT', () => this._comicCyclePanel(1));
+    this.input.keyboard?.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
+    this.input.keyboard?.on('keydown-M', () => { this._toggleBothAudio(); this._refreshComicRows(); });
+
+    this.input.once('pointerdown', () => this._unlockAudio());
+    this.input.keyboard?.once('keydown', () => this._unlockAudio());
+  }
+
+  _buildComicMenu() {
+    const comic = /** @type {any} */ (this._comic);
+    const book = this._book;
+    /** @type {string[]} */ this._comicPanelIds = [];
+    /** @type {any[]} */ this._comicRows = [];
+
+    // ----- MENU panel: title art + PLAY speech bubble + secondary buttons -----
+    const menuC = this._comicAddPanel('menu');
+    const MP = book.getPanel('menu');
+    const MW = MP.w, MH = MP.h;
+    const titleSize = Math.round(MH * 0.3);
+    const titleY = -MH * 0.34;
+    this._comicText(menuC, 9, titleY + 11, 'රටා', titleSize, { color: '#e63946' });
+    this._comicText(menuC, 0, titleY, 'රටා', titleSize);
+    this._comicText(menuC, 0, titleY + titleSize * 0.56, 'RATA', Math.round(titleSize * 0.3), { letterSpacing: 10 });
+
+    const playC = comic.add.container(0, MH * 0.06);
+    speechBubble(comic, playC, -150, -55, 300, 110, 'PLAY', { fontSize: 58, tailX: 80, tailLen: 28 });
+    const playHit = comic.add.rectangle(0, 0, 300, 110, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+    playHit.on('pointerdown', () => { playUIClick(this); this._comicPlay(); });
+    playC.add(playHit);
+    menuC.add(playC);
+
+    let by = MH * 0.25;
+    if (this._savedLevel() > 1) {
+      this._comicCaptionButton(menuC, 0, by, 330, 44, 'CONTINUE - LEVEL ' + this._savedLevel(), () => this._comicContinue());
+      by += 54;
+    }
+    this._comicCaptionButton(menuC, 0, by, 330, 44, 'HOW TO PLAY', () => this._comicHowTo());
+    by += 54;
+    this._comicCaptionButton(menuC, 0, by, 330, 44, 'GARAGE - COMING SOON', null, true);
+
+    // How to play card (toggled over the menu panel)
+    this._comicHowToCard = comic.add.container(0, 0).setVisible(false);
+    captionBox(comic, this._comicHowToCard, -MW * 0.42, -MH * 0.34, MW * 0.84, MH * 0.62,
+      'Swipe or press the arrow keys to change lanes.\nHold W to go fast, but a hot engine stalls.\nStay between the safe speeds.\nHit a vehicle side and the gang starts chasing you.\nA second side hit or a head-on hit ends the run.',
+      { fontSize: 18 });
+    this._comicCaptionButton(this._comicHowToCard, 0, MH * 0.2, 190, 36, 'CLOSE', () => this._comicHowTo());
+    menuC.add(this._comicHowToCard);
+
+    // ----- LEVELS panel -----
+    const levelsC = this._comicAddPanel('levels');
+    const LP = book.getPanel('levels');
+    this._comicText(levelsC, 0, -LP.h * 0.36, 'LEVELS', 34);
+    const saved = this._savedLevel();
+    for (let i = 1; i <= 5; i++) {
+      const locked = i > saved;
+      this._comicCaptionButton(levelsC, 0, -LP.h * 0.18 + (i - 1) * 30, 380, 26,
+        'LEVEL ' + i + (locked ? ' - LOCKED' : ''), locked ? null : () => this._comicStartLevel(i), locked);
+    }
+    this._comicBack(levelsC, LP.h * 0.4);
+
+    // ----- SETTINGS / AUDIO panel -----
+    const setC = this._comicAddPanel('settings');
+    const SP = book.getPanel('settings');
+    this._comicText(setC, 0, -SP.h * 0.36, 'SETTINGS', 30);
+    const rowW = SP.w * 0.8;
+    let ry = -SP.h * 0.2;
+    const gap = 25;
+    this._comicRow(setC, 0, ry, rowW, 'MUSIC', () => loadSettings().music ? 'ON' : 'OFF', () => {
+      const s = loadSettings();
+      setMusic(!s.music);
+      if (!s.music) { try { this.sound.stopByKey('music_main'); } catch (e) {} } else this._playMenuMusic();
+    }); ry += gap;
+    this._comicRow(setC, 0, ry, rowW, 'SOUND', () => loadSettings().sfx ? 'ON' : 'OFF', () => {
+      const s = loadSettings();
+      setSfx(!s.sfx);
+    }); ry += gap;
+    if (hasVibration()) {
+      this._comicRow(setC, 0, ry, rowW, 'VIBRATION', () => loadSettings().vibration ? 'ON' : 'OFF', () => {
+        const s = loadSettings();
+        setVibration(!s.vibration);
+        if (!s.vibration) { try { navigator.vibrate(40); } catch (e) {} }
+      }); ry += gap;
+    }
+    this._comicRow(setC, 0, ry, rowW, 'REDUCE MOTION', () => loadSettings().reduceMotion ? 'ON' : 'OFF', () => {
+      const s = loadSettings();
+      setReduceMotion(!s.reduceMotion);
+      if (this._book) this._book.reduceMotion = !s.reduceMotion;
+    }); ry += gap;
+    this._comicRow(setC, 0, ry, rowW, 'LANGUAGE', () => loadSettings().lang === 'si' ? 'සිංහල' : 'ENGLISH', () => {
+      const s = loadSettings();
+      setLang(s.lang === 'si' ? 'en' : 'si');
+    }); ry += gap;
+    this._comicRow(setC, 0, ry, rowW, 'FULLSCREEN', () => 'TAP', () => {
+      if (window.__rataToggleFullscreen) window.__rataToggleFullscreen();
+    });
+    this._comicBack(setC, SP.h * 0.4);
+
+    // ----- BEST SCORE / CREDITS panel -----
+    const credC = this._comicAddPanel('credits');
+    const CP = book.getPanel('credits');
+    this._comicText(credC, 0, -CP.h * 0.36, 'BEST', 30);
+    let best = '0', maxLevel = '1', completed = false;
+    try {
+      best = localStorage.getItem('rata_best') || '0';
+      maxLevel = localStorage.getItem('rata_maxlevel') || '1';
+      completed = localStorage.getItem('rata_completed') === 'true';
+    } catch (e) { /* ignore */ }
+    const infoRow = (y, label, value) => {
+      this._comicText(credC, -CP.w * 0.36, y, label, 17, { ox: 0, fontFamily: COMIC.fontCaption });
+      this._comicText(credC, CP.w * 0.36, y, value, 20, { ox: 1, fontFamily: COMIC.fontCaption });
+    };
+    infoRow(-CP.h * 0.16, 'BEST SCORE', best);
+    infoRow(-CP.h * 0.02, 'HIGHEST LEVEL', maxLevel);
+    if (completed) infoRow(CP.h * 0.12, 'GAME COMPLETED', 'YES');
+    this._comicText(credC, 0, CP.h * 0.24, 'Race through the levels and beat your best score!', 14, { wrap: CP.w * 0.82, fontFamily: COMIC.fontCaption });
+    this._comicText(credC, 0, CP.h * 0.34, 'Rata - a Sri Lankan tuk-tuk arcade escape. Made with Phaser 3.', 11, { wrap: CP.w * 0.82, fontFamily: COMIC.fontCaption, color: '#444444' });
+    this._comicBack(credC, CP.h * 0.4);
+  }
+
+  _comicAddPanel(id) {
+    const comic = /** @type {any} */ (this._comic);
+    const P = this._book.getPanel(id);
+    const c = comic.add.container(P.x + P.w / 2, P.y + P.h / 2).setDepth(10);
+    this._book.attach(id, c);
+    this._comicPanelIds.push(id);
+    return c;
+  }
+
+  _comicText(container, x, y, text, size, opts = {}) {
+    const comic = /** @type {any} */ (this._comic);
+    const style = {
+      fontFamily: opts.fontFamily || COMIC.fontDisplay,
+      fontSize: Math.round(size) + 'px',
+      color: opts.color || COMIC.inkHex,
+      fontStyle: opts.bold ? 'bold' : 'normal',
+      align: opts.align || 'center'
+    };
+    if (opts.wrap) style.wordWrap = { width: opts.wrap };
+    if (opts.letterSpacing) style.letterSpacing = opts.letterSpacing;
+    const t = comic.add.text(x, y, text, style).setOrigin(opts.ox ?? 0.5, opts.oy ?? 0.5);
+    container.add(t);
+    return t;
+  }
+
+  _comicCaptionButton(container, x, y, w, h, label, onClick, disabled = false) {
+    const comic = /** @type {any} */ (this._comic);
+    const btn = inkButton(comic, container, x, y, w, h, label, onClick ? () => { playUIClick(this); onClick(); } : undefined, {
+      fill: disabled ? 0xded6c2 : COMIC.accentYellow,
+      fontSize: Math.max(12, Math.min(24, h * 0.62))
+    });
+    if (disabled) {
+      btn.text.setAlpha(0.5);
+      btn.hit.disableInteractive();
+    }
+    return btn;
+  }
+
+  _comicRow(container, x, y, w, label, getValue, onActivate) {
+    const comic = /** @type {any} */ (this._comic);
+    const g = comic.add.graphics();
+    g.fillStyle(0xffffff, 0.4);
+    g.fillRect(x - w / 2, y - 11, w, 22);
+    g.lineStyle(2, COMIC.inkColor, 0.55);
+    g.strokeRect(x - w / 2, y - 11, w, 22);
+    const t = comic.add.text(x - w / 2 + 8, y, label, { fontFamily: COMIC.fontCaption, fontSize: '15px', fontStyle: 'bold', color: '#111111' }).setOrigin(0, 0.5);
+    const v = comic.add.text(x + w / 2 - 8, y, getValue(), { fontFamily: COMIC.fontCaption, fontSize: '15px', color: '#111111' }).setOrigin(1, 0.5);
+    const hit = comic.add.rectangle(x, y, w, 22, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => { playUIClick(this); onActivate(); this._refreshComicRows(); });
+    container.add([g, t, v, hit]);
+    this._comicRows.push({ text: v, getValue });
+  }
+
+  _refreshComicRows() {
+    (this._comicRows || []).forEach((r) => { if (r.text && r.text.scene) r.text.setText(r.getValue()); });
+  }
+
+  _comicBack(container, y) {
+    this._comicCaptionButton(container, 0, y, 170, 30, '◀ BACK', () => this._comicTravel('menu'));
+  }
+
+  _comicHowTo() {
+    if (!this._comicHowToCard) return;
+    this._comicHowToCard.setVisible(!this._comicHowToCard.visible);
+  }
+
+  async _comicTravel(panelId) {
+    if (!this._book || this._comicBusy) return;
+    const to = this._book.getPanel(panelId);
+    if (!to) return;
+    const from = this._book.getPanel(this._book.currentId || 'menu');
+    this._currentPanel = panelId;
+    this._comicBusy = true;
+    try {
+      if (from && Math.floor(from.x / COMIC.pageW) !== Math.floor(to.x / COMIC.pageW)) {
+        await this._book.flipPage(to.x > from.x ? 1 : -1);
+      }
+      await this._book.goTo(panelId);
+    } finally {
+      this._comicBusy = false;
+    }
+  }
+
+  _comicCyclePanel(dir) {
+    const order = ['menu', 'levels', 'settings', 'credits'];
+    let i = Math.max(0, order.indexOf(this._currentPanel || 'menu'));
+    i = (i + dir + order.length) % order.length;
+    this._comicTravel(order[i]);
+  }
+
+  _comicPrimary() {
+    if (this._currentPanel === 'menu') this._comicPlay();
+    else if (this._currentPanel === 'levels') this._comicStartLevel(this._savedLevel());
+    else this._comicTravel('menu');
+  }
+
+  async _comicPlay() {
+    if (this._comicBusy) return;
+    await this._comicTravel('story1');
+    if (this.sys.isActive()) this.scene.start('StoryScene');
+  }
+
+  _comicContinue() {
+    this.scene.start('LevelIntroScene', { level: this._savedLevel() });
+  }
+
+  _comicStartLevel(level) {
+    if (level > this._savedLevel()) return;
+    this.scene.start('LevelIntroScene', { level });
+  }
+
+  _destroyComicMenu() {
+    if (this._book) {
+      (this._comicPanelIds || []).forEach((id) => this._book.detach(id));
+    }
+    this._comicPanelIds = [];
+    this._comicRows = [];
+    this._comicHowToCard = null;
+    // The scene instance is reused on restart: rebuild the page next time.
+    this._comicBuilt = false;
   }
 }
