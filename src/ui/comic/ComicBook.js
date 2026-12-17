@@ -339,6 +339,13 @@ export class ComicBook {
     /** @type {any} */ (this.scene.scene).launch(nextScene, data);
   }
 
+  // Used when gameplay is entered without the zoom transition (retry, next level):
+  // keep the book out of the way of the full-window game.
+  hideForGameplay() {
+    this._hidden = true;
+    this.cam.setVisible(false);
+  }
+
   // Reverse: the book fades back in still zoomed tight, then pulls back to the panel.
   async exitGameplay(panelId = 'gameover') {
     this._hidden = false;

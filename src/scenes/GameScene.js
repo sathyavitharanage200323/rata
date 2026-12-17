@@ -6,7 +6,7 @@
   SCORE_PER_10PX, ESCAPE_BONUS, LEVEL_COMPLETE_BONUS, CRASH_SPIN_DEG, CRASH_SPIN_MS,
   CRASH_WHITE_MS, CRASH_TOTAL_WAIT_MS, CRASH_FADE_MS,
   ANIMATION_QUALITY, HERO_BOUNCE_AMP, HERO_BOUNCE_BASE_HZ, DUST_MAX_PARTICLES,
-  HEAT, HUD
+  HEAT, HUD, COMIC
 } from '../config.js';
 import { loadSettings, toggleMusicAndSfx, vibrate } from '../uiSettings.js';
 import * as Speed from '../speed.js';
@@ -16,6 +16,7 @@ import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
 import { createHeatSystem, HEAT_STATES, heatColor } from '../heat.js';
+import { halftoneFill } from '../ui/comic/comicDraw.js';
 
 const FONT_UI = "'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 
@@ -150,6 +151,12 @@ export default class GameScene extends Phaser.Scene {
     this._smokeFreq = 0;
     this._smokeTint = 0;
     this._pauseOverlay = null; this._levelCompleteTimer = null;
+
+    // keep the comic book out of the way while the full-window game runs
+    try {
+      const comicScene = /** @type {any} */ (this.scene.get('ComicScene'));
+      if (comicScene && comicScene.book) comicScene.book.hideForGameplay();
+    } catch (e) {}
 
     this.cameras.main.setBackgroundColor('#6b8f4e');
     this.L = getGameplayLayout(this.scale.width, this.scale.height);
@@ -298,18 +305,20 @@ export default class GameScene extends Phaser.Scene {
 
   _initSpeedHUD() {
     // Every HUD piece is anchored to the play area by _layoutHUD() (never the window edges).
+    // Comic ink frames are drawn once per layout underneath the live HUD graphics.
+    this._hudInkGfx = this.add.graphics().setDepth(199);
     // --- speedometer (bottom left) ---
     this._speedoGfx = this.add.graphics().setDepth(200);
     this._speedoNeedleGfx = this.add.graphics().setDepth(201);
     this._speedoNum = this.add.text(0, 0, '-- km/h', {
-      fontFamily: FONT_UI, fontSize: '13px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
+      fontFamily: COMIC.fontDisplay, fontSize: '13px', color: '#111111'
     }).setOrigin(0.5).setDepth(202);
 
     // --- gang gap bar (left column, above the speedometer) ---
     this._gapBarBg = this.add.graphics().setDepth(200);
     this._gapBarFill = this.add.graphics().setDepth(201);
     this._gapLabel = this.add.text(0, 0, 'GANG GAP', {
-      fontFamily: FONT_UI, fontSize: '11px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
+      fontFamily: COMIC.fontDisplay, fontSize: '11px', color: '#111111'
     }).setOrigin(0, 1).setDepth(202);
     makeCanvasTexture(this, 'gang_marker', 18, 18, (ctx) => {
       ctx.fillStyle = '#ff2222';
@@ -325,10 +334,10 @@ export default class GameScene extends Phaser.Scene {
     // --- heat gauge (left column, above the gang gap bar) ---
     this._heatGfx = this.add.graphics().setDepth(200);
     this._heatLabel = this.add.text(0, 0, 'HEAT', {
-      fontFamily: FONT_UI, fontSize: '10px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
+      fontFamily: COMIC.fontDisplay, fontSize: '10px', color: '#111111'
     }).setOrigin(0, 1).setDepth(202);
     this._heatLockText = this.add.text(0, 0, HEAT.lockedText, {
-      fontFamily: FONT_UI, fontSize: '10px', color: '#bbbbbb', stroke: '#000000', strokeThickness: 2
+      fontFamily: COMIC.fontDisplay, fontSize: '10px', color: '#555555'
     }).setOrigin(1, 1).setDepth(203).setVisible(false);
     // ui_repair_tools may only be used if it is already loaded - never load it here.
     this._heatIcon = null;
@@ -341,14 +350,14 @@ export default class GameScene extends Phaser.Scene {
     this._nitroBg = this.add.graphics().setDepth(200);
     this._nitroFill = this.add.graphics().setDepth(201);
     this._nitroText = this.add.text(0, 0, 'NITRO 50%', {
-      fontFamily: FONT_UI, fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
+      fontFamily: COMIC.fontDisplay, fontSize: '12px', color: '#111111'
     }).setOrigin(0.5, 1).setDepth(202);
 
     // --- GAS / NITRO hold buttons (bottom right, above the nitro bar) ---
     const mkHold = (label) => {
-      const rect = this.add.rectangle(0, 0, HUD.btnW, HUD.btnH, 0x1b1b1b, 0.8)
-        .setStrokeStyle(2, 0xffffff, 0.5).setDepth(210).setInteractive({ useHandCursor: true });
-      const txt = this.add.text(0, 0, label, { fontFamily: FONT_UI, fontSize: '11px', color: '#ffffff' }).setOrigin(0.5).setDepth(211);
+      const rect = this.add.rectangle(0, 0, HUD.btnW, HUD.btnH, COMIC.accentYellow, 0.95)
+        .setStrokeStyle(3, COMIC.inkColor, 1).setDepth(210).setInteractive({ useHandCursor: true });
+      const txt = this.add.text(0, 0, label, { fontFamily: COMIC.fontDisplay, fontSize: '12px', color: '#111111' }).setOrigin(0.5).setDepth(211);
       return { rect, txt };
     };
     const gas = mkHold('GAS');
@@ -363,8 +372,8 @@ export default class GameScene extends Phaser.Scene {
     this._nitroBtn.on('pointerout', () => { this._nitroActive = false; });
 
     // --- pause button (top left) ---
-    this._pauseBtnBg = this.add.circle(0, 0, HUD.pauseSize / 2, 0x000000, 0.35)
-      .setStrokeStyle(2, 0xffffff, 0.55).setDepth(210).setInteractive({ useHandCursor: true });
+    this._pauseBtnBg = this.add.circle(0, 0, HUD.pauseSize / 2, COMIC.paperColor, 0.95)
+      .setStrokeStyle(3, COMIC.inkColor, 1).setDepth(210).setInteractive({ useHandCursor: true });
     this._pauseBtnIcon = this.add.graphics().setDepth(211);
     this._pauseBtnBg.on('pointerdown', () => this._togglePause());
 
@@ -415,7 +424,7 @@ export default class GameScene extends Phaser.Scene {
     const pBarW = Math.max(2, HUD.pauseIconBarW * hs);
     const pBarH = Math.max(4, HUD.pauseIconBarH * hs);
     const barGap = HUD.pauseIconGap * hs;
-    this._pauseBtnIcon.fillStyle(0xffffff, 0.95);
+    this._pauseBtnIcon.fillStyle(COMIC.inkColor, 1);
     this._pauseBtnIcon.fillRect(pauseX - barGap / 2 - pBarW, pauseY - pBarH / 2, pBarW, pBarH);
     this._pauseBtnIcon.fillRect(pauseX + barGap / 2, pauseY - pBarH / 2, pBarW, pBarH);
 
@@ -506,8 +515,53 @@ export default class GameScene extends Phaser.Scene {
       speedoX, speedoY, sr, line,
       gapX: left, gapBarY, gapBarW: gaugeW, barH,
       heatX: left, heatBarY, heatBarW: gaugeW, heatLabelY,
-      nitroX, nitroY, nitroW, nitroH
+      nitroX, nitroY, nitroW, nitroH,
+      scoreX: right, scoreY, scoreSize,
+      scoreBoxW: Math.max(this.scoreText.width, 110 * hs),
+      nitroTextH: this._nitroText.height
     };
+
+    this._drawHudInk();
+  }
+
+  // Static comic ink frames for the HUD (thick borders, halftone, slanted edges).
+  // Redrawn only on layout/resize - the live bars stay separate per-frame graphics.
+  _drawHudInk() {
+    const g = this._hudInkGfx;
+    const hud = this._hud;
+    if (!g || !hud) return;
+    g.clear();
+    const skew = 3 * hud.hs;
+    const box = (x, y, w, h) => {
+      const pts = [
+        { x: x + skew, y },
+        { x: x + w, y: y + skew * 0.5 },
+        { x: x + w - skew, y: y + h },
+        { x, y: y + h - skew * 0.5 }
+      ];
+      g.fillStyle(COMIC.paperColor, 0.94);
+      g.fillPoints(pts, true);
+      g.lineStyle(Math.max(2, 3 * hud.hs), COMIC.inkColor, 1);
+      g.strokePoints(pts, true);
+      halftoneFill(g, x + 4, y + 3, Math.min(w - 8, 30), Math.min(h - 6, 10), { spacing: 6, radius: 1, alpha: 0.14 });
+    };
+    // left column: gang gap + heat gauge
+    box(hud.gapX - 4, hud.gapBarY - 16 * hud.hs, hud.gapBarW + 8, hud.barH + 22 * hud.hs);
+    box(hud.heatX - 4, hud.heatBarY - 16 * hud.hs, hud.heatBarW + 8, hud.barH + 22 * hud.hs);
+    // right column: nitro bar
+    box(hud.nitroX - 4, hud.nitroY - hud.nitroTextH - 4 * hud.hs, hud.nitroW + 8, hud.nitroH + hud.nitroTextH + 10 * hud.hs);
+    // speedometer dial
+    g.fillStyle(COMIC.paperColor, 0.88);
+    g.fillCircle(hud.speedoX, hud.speedoY, hud.sr + hud.line / 2 + 3);
+    g.lineStyle(Math.max(2, 3 * hud.hs), COMIC.inkColor, 1);
+    g.strokeCircle(hud.speedoX, hud.speedoY, hud.sr + hud.line / 2 + 3);
+    // progress strip
+    g.fillStyle(COMIC.paperColor, 0.8);
+    g.fillRect(hud.progX - 2, hud.progY - 2, hud.progW + 4, hud.progH + 4);
+    g.lineStyle(2, COMIC.inkColor, 1);
+    g.strokeRect(hud.progX - 2, hud.progY - 2, hud.progW + 4, hud.progH + 4);
+    // score caption
+    box(hud.scoreX - hud.scoreBoxW - 2, hud.scoreY - 3, hud.scoreBoxW + 4, hud.scoreSize + 6);
   }
 
   _updateSpeedHUD(time) {
@@ -523,19 +577,19 @@ export default class GameScene extends Phaser.Scene {
     const speedColor = speed < this.safeSpeed ? 0xff4444 : (speed < this.topSpeed ? 0xffd700 : 0xff8800);
     const g = this._speedoGfx;
     g.clear();
-    g.lineStyle(hud.line, 0x222222, 0.85);
+    g.lineStyle(hud.line, 0x111111, 1);
     g.beginPath();
     g.arc(hud.speedoX, hud.speedoY, hud.sr, startA, endA, false);
     g.strokePath();
-    g.lineStyle(hud.line, speedColor, 1);
+    g.lineStyle(Math.max(2, hud.line * 0.7), speedColor, 1);
     g.beginPath();
     g.arc(hud.speedoX, hud.speedoY, hud.sr, startA, startA + (endA - startA) * pct, false);
     g.strokePath();
     this._speedoNum.setPosition(hud.speedoX, hud.speedoY + hud.sr * 0.35).setText(`${speed.toFixed(0)} km/h`);
-    this._speedoNum.setColor(speed < this.safeSpeed ? '#ff6666' : (speed < this.topSpeed ? '#ffd700' : '#ff8800'));
+    this._speedoNum.setColor('#111111');
 
     const needleA = startA + (endA - startA) * pct;
-    const needleColor = this._heat.overheated ? 0xff2222 : (this._heat.heat > HEAT.warmThreshold ? 0xff8800 : 0xffffff);
+    const needleColor = this._heat.overheated ? 0xff2222 : (this._heat.heat > HEAT.warmThreshold ? 0xff8800 : 0x111111);
     const ng = this._speedoNeedleGfx;
     ng.clear();
     ng.lineStyle(Math.max(1, hud.line * 0.3), needleColor, 1);
@@ -547,7 +601,9 @@ export default class GameScene extends Phaser.Scene {
     // --- nitro bar (bottom right) ---
     const nitroPct = Math.max(0, Math.min(100, this._nitroLevel));
     this._nitroBg.clear();
-    this._nitroBg.fillStyle(0x333333, 0.9);
+    this._nitroBg.fillStyle(COMIC.inkColor, 1);
+    this._nitroBg.fillRect(hud.nitroX - 2, hud.nitroY - 2, hud.nitroW + 4, hud.nitroH + 4);
+    this._nitroBg.fillStyle(COMIC.paperColor, 1);
     this._nitroBg.fillRect(hud.nitroX, hud.nitroY, hud.nitroW, hud.nitroH);
     this._nitroFill.clear();
     this._nitroFill.fillStyle(this._nitroActive ? 0xffd700 : 0x44dd44, 1);
@@ -558,7 +614,9 @@ export default class GameScene extends Phaser.Scene {
     const gapPct = Math.max(0, Math.min(1, this._gangGap / Speed.GANG_GAP.start));
     const gapColor = this._gangGapDirection < 0 ? 0xff2222 : (this._gangGapDirection > 0 ? 0x44dd44 : 0xffff00);
     this._gapBarBg.clear();
-    this._gapBarBg.fillStyle(0x333333, 0.9);
+    this._gapBarBg.fillStyle(COMIC.inkColor, 1);
+    this._gapBarBg.fillRect(hud.gapX - 2, hud.gapBarY - 2, hud.gapBarW + 4, hud.barH + 4);
+    this._gapBarBg.fillStyle(COMIC.paperColor, 1);
     this._gapBarBg.fillRect(hud.gapX, hud.gapBarY, hud.gapBarW, hud.barH);
     this._gapBarFill.clear();
     this._gapBarFill.fillStyle(gapColor, 0.95);
@@ -584,31 +642,31 @@ export default class GameScene extends Phaser.Scene {
     const h = hud.barH;
 
     g.clear();
-    // background
-    g.fillStyle(0x111111, 0.85);
+    // ink frame + cream backing
+    g.fillStyle(COMIC.inkColor, 1);
+    g.fillRect(x - 2, y - 2, w + 4, h + 4);
+    g.fillStyle(COMIC.paperColor, 1);
     g.fillRect(x, y, w, h);
     // safe band (below WARM) + tick where the safe band ends
-    g.fillStyle(0x44cc44, 0.22);
+    g.fillStyle(0x44cc44, 0.28);
     g.fillRect(x, y, w * (HEAT.warmThreshold / HEAT.max), h);
     // fill
     g.fillStyle(col, 1);
     g.fillRect(x, y, w * (value / HEAT.max), h);
     const tickX = x + w * (HEAT.warmThreshold / HEAT.max);
-    g.fillStyle(0xffffff, 0.9);
+    g.fillStyle(COMIC.inkColor, 0.9);
     g.fillRect(tickX - 1, y - 2, 2, h + 4);
     // border: flashing red above the HOT threshold
     if (value >= HEAT.hotThreshold) {
       const pulse = this._animQuality === 'low' ? 1 : 0.45 + 0.55 * Math.abs(Math.sin(time * 0.001 * Math.PI * HEAT.hotTextPulseHz));
       g.lineStyle(2, 0xff2222, pulse);
-    } else {
-      g.lineStyle(1, 0xffffff, 0.35);
+      g.strokeRect(x - 3, y - 3, w + 6, h + 6);
     }
-    g.strokeRect(x - 1, y - 1, w + 2, h + 2);
     // thermometer icon (code-drawn unless ui_repair_tools was already loaded)
     if (!this._heatIcon) {
       const ix = x + 4;
       const iy = hud.heatLabelY;
-      g.fillStyle(0xffffff, 0.9);
+      g.fillStyle(COMIC.inkColor, 0.9);
       g.fillRect(ix, iy - 8, 3, 6);
       g.fillCircle(ix + 1.5, iy - 9, 2.5);
       g.fillStyle(col, 1);
@@ -1126,12 +1184,18 @@ export default class GameScene extends Phaser.Scene {
       if (this._gangGap <= 0) this._triggerGameOver('CAUGHT');
     }
 
-    // progress bar
+    // progress bar (anchored to the play area, comic ink strip)
     const prog = Math.min(1, this.levelElapsed / (this.cfg.lengthSec || 60));
-    const pbw = this.scale.width - 40;
     this.progressBarBg.clear(); this.progressBarFill.clear();
-    this.progressBarBg.fillStyle(0x222222, 0.8); this.progressBarBg.fillRect(20, 70, pbw, 8);
-    this.progressBarFill.fillStyle(0x66ccff, 1); this.progressBarFill.fillRect(20, 70, pbw * prog, 8);
+    if (this._hud) {
+      const hud = this._hud;
+      this.progressBarBg.fillStyle(COMIC.inkColor, 1);
+      this.progressBarBg.fillRect(hud.progX - 2, hud.progY - 2, hud.progW + 4, hud.progH + 4);
+      this.progressBarBg.fillStyle(COMIC.paperColor, 1);
+      this.progressBarBg.fillRect(hud.progX, hud.progY, hud.progW, hud.progH);
+      this.progressBarFill.fillStyle(COMIC.accentTeal, 1);
+      this.progressBarFill.fillRect(hud.progX, hud.progY, hud.progW * prog, hud.progH);
+    }
 
     // speed streaks
     if (this._streakGfx) {
@@ -1246,11 +1310,16 @@ export default class GameScene extends Phaser.Scene {
       const tLeft = this.chaseSM.getChaseTimeLeft();
       const pct = Math.max(0, tLeft / this.cfg.chaseDuration);
       const pulse = 0.5 + 0.5 * Math.sin(time * 0.01);
+      const P = this.L ? this.L.playRect : { left: 0, top: 0, width: this.scale.width, height: this.scale.height };
       this.overlayGfx.lineStyle(6, 0xff0000, 0.4 + 0.4 * pulse);
-      this.overlayGfx.strokeRect(3, 3, this.scale.width - 6, this.scale.height - 6);
-      const bw = this.scale.width - 40;
-      this.countdownBarBg.fillStyle(0x333333, 0.9); this.countdownBarBg.fillRect(20, 50, bw, 10);
-      this.countdownBarFill.fillStyle(0xff2222, 1); this.countdownBarFill.fillRect(20, 50, bw * pct, 10);
+      this.overlayGfx.strokeRect(P.left + 3, P.top + 3, P.width - 6, P.height - 6);
+      const hud = this._hud;
+      if (hud) {
+        this.countdownBarBg.fillStyle(COMIC.inkColor, 0.9);
+        this.countdownBarBg.fillRect(hud.progX - 2, hud.cdY - 2, hud.progW + 4, hud.cdH + 4);
+        this.countdownBarFill.fillStyle(0xff2222, 1);
+        this.countdownBarFill.fillRect(hud.progX, hud.cdY, hud.progW * pct, hud.cdH);
+      }
     }
 
     this.hitboxGfx.clear();
@@ -1424,28 +1493,60 @@ export default class GameScene extends Phaser.Scene {
 
   _showPauseOverlay() {
     if (this._pauseOverlay) return;
-    this._pauseOverlay = this.add.container(0, 0).setDepth(500);
     const w = this.scale.width, h = this.scale.height;
-    const bg = this.add.rectangle(w / 2, h / 2, w, h, 0x000000, 0.6);
-    const t = this.add.text(w / 2, h / 2 - 140, 'PAUSED', { fontSize: '48px', color: '#fff', stroke: '#000', strokeThickness: 6 }).setOrigin(0.5);
-    this._pauseOverlay.add([bg, t]);
+    this._pauseOverlay = this.add.container(0, 0).setDepth(500);
 
-    const mkBtn = (iconKey, label, yOff, cb) => {
-      const icon = this.add.image(w / 2 - 80, h / 2 + yOff, iconKey).setOrigin(0, 0.5);
-      const txt = this.add.text(w / 2 - 30, h / 2 + yOff, label, { fontSize: '24px', color: '#ffffff' }).setOrigin(0, 0.5);
-      const hit = this.add.rectangle(w / 2, h / 2 + yOff, Math.min(320, w * 0.8), 64, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+    // halftone dim over the running game
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x000000, 0.42).setInteractive();
+    this._pauseOverlay.add(dim);
+    if (this.textures.exists(COMIC.halftoneKey)) {
+      const dots = this.add.tileSprite(0, 0, w, h, COMIC.halftoneKey).setOrigin(0, 0).setAlpha(0.22);
+      this._pauseOverlay.add(dots);
+    }
+
+    // tilted comic panel that pops in
+    const pw = Math.min(460, w * 0.82);
+    const ph = Math.min(430, h * 0.74);
+    const panel = this.add.container(w / 2, h / 2).setAngle(-2);
+    const g = this.add.graphics();
+    const skew = 6;
+    const pts = [
+      { x: -pw / 2 + skew, y: -ph / 2 },
+      { x: pw / 2, y: -ph / 2 + skew * 0.6 },
+      { x: pw / 2 - skew, y: ph / 2 },
+      { x: -pw / 2, y: ph / 2 - skew * 0.6 }
+    ];
+    g.fillStyle(COMIC.paperColor, 0.98);
+    g.fillPoints(pts, true);
+    g.lineStyle(6, COMIC.inkColor, 1);
+    g.strokePoints(pts, true);
+    halftoneFill(g, -pw / 2 + 12, -ph / 2 + 10, pw - 24, 28, { spacing: 9, radius: 1.4, alpha: 0.12 });
+    const title = this.add.text(0, -ph / 2 + 60, 'PAUSED', {
+      fontFamily: COMIC.fontDisplay, fontSize: '54px', color: '#111111'
+    }).setOrigin(0.5);
+    panel.add([g, title]);
+
+    const mkBtn = (label, y, cb) => {
+      const bw = Math.min(320, pw - 60);
+      const bh = Math.min(52, ph * 0.13);
+      const bg = this.add.graphics();
+      bg.fillStyle(COMIC.accentYellow, 1);
+      bg.fillRoundedRect(-bw / 2, y - bh / 2, bw, bh, 8);
+      bg.lineStyle(4, COMIC.inkColor, 1);
+      bg.strokeRoundedRect(-bw / 2, y - bh / 2, bw, bh, 8);
+      const txt = this.add.text(0, y, label, { fontFamily: COMIC.fontDisplay, fontSize: Math.round(bh * 0.55) + 'px', color: '#111111' }).setOrigin(0.5);
+      const hit = this.add.rectangle(0, y, bw, bh, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
       hit.on('pointerdown', cb);
-      this._pauseOverlay.add([icon, txt, hit]);
+      panel.add([bg, txt, hit]);
     };
-    const resumeK = uiIconKey('resume');
-    const restartK = uiIconKey('restart');
-    const homeK = uiIconKey('home');
-    if (this.textures.exists(resumeK)) mkBtn(resumeK, 'Resume', 0, () => this._togglePause());
-    else { const b = this.add.text(w / 2, h / 2, 'Resume (P/Esc)', { fontSize: '24px', color: '#ffdd44' }).setOrigin(0.5).setInteractive({ useHandCursor: true }); b.on('pointerdown', () => this._togglePause()); this._pauseOverlay.add(b); }
-    if (this.textures.exists(restartK)) mkBtn(restartK, 'Restart Level', 80, () => { this._hidePauseOverlay(); this.scene.start('LevelIntroScene', { level: this.level }); });
-    else { const b = this.add.text(w / 2, h / 2 + 80, 'Restart Level', { fontSize: '24px', color: '#fff' }).setOrigin(0.5).setInteractive({ useHandCursor: true }); b.on('pointerdown', () => { this._hidePauseOverlay(); this.scene.start('LevelIntroScene', { level: this.level }); }); this._pauseOverlay.add(b); }
-    if (this.textures.exists(homeK)) mkBtn(homeK, 'Menu', 160, () => { this._hidePauseOverlay(); this.scene.start('MainMenuScene'); });
-    else { const b = this.add.text(w / 2, h / 2 + 160, 'Menu', { fontSize: '24px', color: '#fff' }).setOrigin(0.5).setInteractive({ useHandCursor: true }); b.on('pointerdown', () => { this._hidePauseOverlay(); this.scene.start('MainMenuScene'); }); this._pauseOverlay.add(b); }
+    const y3 = ph / 2 - 60;
+    mkBtn('RESUME', y3 - Math.min(140, ph * 0.34), () => this._togglePause());
+    mkBtn('RESTART LEVEL', y3 - Math.min(70, ph * 0.17), () => { this._hidePauseOverlay(); this.scene.start('LevelIntroScene', { level: this.level }); });
+    mkBtn('MENU', y3, () => { this._hidePauseOverlay(); this.scene.start('MainMenuScene'); });
+
+    this._pauseOverlay.add(panel);
+    panel.setScale(0.85).setAlpha(0);
+    this.tweens.add({ targets: panel, scale: 1, alpha: 1, duration: 220, ease: 'Back.easeOut' });
   }
 
   _hidePauseOverlay() { if (this._pauseOverlay) { this._pauseOverlay.destroy(); this._pauseOverlay = null; } }

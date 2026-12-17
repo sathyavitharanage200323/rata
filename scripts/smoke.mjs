@@ -180,8 +180,13 @@ async function main() {
     await page.keyboard.up('KeyW');
     await page.keyboard.press('KeyP');
     await sleep(300);
+    const pausedCheck = await page.evaluate(() => {
+      const s = window.__game.scene.getScene('GameScene');
+      return { paused: !!s._paused, overlay: !!s._pauseOverlay };
+    });
     await page.keyboard.press('KeyP');
     await sleep(300);
+    if (!pausedCheck.paused || !pausedCheck.overlay) errors.push({ type: 'scene-check', text: 'Pause overlay missing: ' + JSON.stringify(pausedCheck) });
 
     const playCheck = await page.evaluate(() => {
       const g = window.__game;
