@@ -353,7 +353,7 @@ export default class MainMenuScene extends Phaser.Scene {
       c.add(helpIcon); added.push(helpIcon);
       y += 62;
       addText('Swipe or press the arrow keys to change lanes.', { fontSize: '20px' });
-      addText('Hold Space / W / BOOST to speed up.', { fontSize: '20px' });
+      addText('Hold W to go fast, but a hot engine stalls. Stay between the safe speeds.', { fontSize: '20px' });
       addText('Hit a vehicle side and the gang starts chasing you.', { fontSize: '20px' });
       addText('A second side hit or a head-on hit ends the run.', { fontSize: '20px' });
     } else if (kind === 'settings') {

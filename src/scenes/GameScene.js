@@ -5,7 +5,8 @@
   HIT_COOLDOWN_MS, CHASE_GRACE_MS, GANG_FOLLOW_LERP, GANG_BOB_SPEED,
   SCORE_PER_10PX, ESCAPE_BONUS, LEVEL_COMPLETE_BONUS, CRASH_SPIN_DEG, CRASH_SPIN_MS,
   CRASH_WHITE_MS, CRASH_TOTAL_WAIT_MS, CRASH_FADE_MS,
-  ANIMATION_QUALITY, HERO_BOUNCE_AMP, HERO_BOUNCE_BASE_HZ, DUST_MAX_PARTICLES
+  ANIMATION_QUALITY, HERO_BOUNCE_AMP, HERO_BOUNCE_BASE_HZ, DUST_MAX_PARTICLES,
+  HEAT, HUD
 } from '../config.js';
 import { loadSettings, toggleMusicAndSfx, vibrate } from '../uiSettings.js';
 import * as Speed from '../speed.js';
@@ -14,6 +15,7 @@ import { makeCanvasTexture } from '../utils.js';
 import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
+import { createHeatSystem, HEAT_STATES, heatColor } from '../heat.js';
 
 const FONT_UI = "'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 
@@ -69,6 +71,12 @@ export default class GameScene extends Phaser.Scene {
     this._animQuality = ANIMATION_QUALITY || 'high';
     this._debugMode = new URLSearchParams(window.location.search).get('debug') === '1';
     this._paused = false;
+    // Heat system state (Step 20) - reset on every level start / retry / play again
+    this._heat = createHeatSystem(this.cfg.heatMul ?? 1);
+    this._heatStatusUntil = 0;
+    this._heatHintUntil = 0;
+    this._lastHotShake = 0;
+    this._lastSputter = 0;
     const _s = loadSettings();
     this._muted = !(_s.music || _s.sfx);
     this._musicOn = _s.music; this._sfxOn = _s.sfx;
@@ -103,6 +111,20 @@ export default class GameScene extends Phaser.Scene {
     });
   }
 
+  _createSmokeTexture() {
+    // Soft round puff used for engine smoke / red steam (generated, no asset).
+    const s = HEAT.smokeTextureSize;
+    makeCanvasTexture(this, 'smoke_puff', s, s, (ctx) => {
+      const half = s / 2;
+      const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+      grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+      grad.addColorStop(0.55, 'rgba(255,255,255,0.45)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, s, s);
+    });
+  }
+
   create() {
     // Scene instances are reused on restart: clear refs to objects destroyed on the previous shutdown
     // before anything in create() touches them (this.road in particular).
@@ -116,15 +138,24 @@ export default class GameScene extends Phaser.Scene {
     this.levelCompleteText = null; this.scoreText = null; this.debugText = null;
     this._gradeOverlay = null; this._vignetteGfx = null; this._streakGfx = null;
     this._roadRefreshTimer = null;
-    this._speedoGfx = null; this._speedoNum = null;
+    this._speedoGfx = null; this._speedoNum = null; this._speedoNeedleGfx = null;
     this._nitroBg = null; this._nitroFill = null; this._nitroText = null;
     this._gapBarBg = null; this._gapBarFill = null; this._gapLabel = null; this._gapIcon = null;
+    this._heatGfx = null; this._heatLabel = null; this._heatLockText = null; this._heatIcon = null;
+    this._heatStatusText = null; this._overheatText = null; this._heatHintText = null;
+    this._pauseBtnBg = null; this._pauseBtnIcon = null;
+    this._gasBtn = null; this._gasBtnText = null; this._nitroBtn = null; this._nitroBtnText = null;
+    this._smokeEmitter = null;
+    this._smokeOn = false;
+    this._smokeFreq = 0;
+    this._smokeTint = 0;
     this._pauseOverlay = null; this._levelCompleteTimer = null;
 
     this.cameras.main.setBackgroundColor('#6b8f4e');
     this.L = getGameplayLayout(this.scale.width, this.scale.height);
     this._createShadowTexture();
     this._createDustTexture();
+    this._createSmokeTexture();
     this._applyTheme();
     if (this.sound) this.sound.mute = !!this._muted;
     this._swipeStart = null;
@@ -156,6 +187,21 @@ export default class GameScene extends Phaser.Scene {
       this.dustEmitter.setDepth(4); this.dustEmitter.stop();
     } else { this.dustEmitter = null; }
 
+    // Engine smoke / red steam (Step 20), generated texture and capped particle count.
+    if (this.textures.exists('smoke_puff')) {
+      this._smokeEmitter = this.add.particles(0, 0, 'smoke_puff', {
+        speed: { min: HEAT.smokeSpeedMin, max: HEAT.smokeSpeedMax },
+        angle: { min: 250, max: 290 },
+        scale: { start: HEAT.smokeScaleStart, end: HEAT.smokeScaleEnd },
+        alpha: { start: HEAT.smokeAlphaStart, end: HEAT.smokeAlphaEnd },
+        lifespan: HEAT.smokeLifespanMs,
+        frequency: HEAT.smokeFrequencyWarm,
+        maxParticles: HEAT.smokeMaxParticles
+      });
+      this._smokeEmitter.setDepth(9);
+      this._smokeEmitter.stop();
+    } else { this._smokeEmitter = null; }
+
     /** @type {any} */ this.trafficGroup = this.add.group();
     this._initTrafficPool(); this._initGang(); this._initProps();
 
@@ -169,7 +215,8 @@ export default class GameScene extends Phaser.Scene {
     this.levelCompleteText = this.add.text(this.scale.width / 2, this.scale.height / 2, '', { fontSize: '30px', color: '#ffff66', stroke: '#000000', strokeThickness: 6, align: 'center', wordWrap: { width: this.scale.width - 40 } }).setOrigin(0.5).setDepth(300).setVisible(false);
     const coinKey = uiIconKey('coin_counter');
     this._coinIcon = null;
-    if (this.textures.exists(coinKey)) { this._coinIcon = this.add.image(this.scale.width - 12 - 36, 18, coinKey).setOrigin(1, 0.5).setDepth(300); const src = this.textures.get(coinKey).getSourceImage(); if (src && src.width && src.height) this._coinIcon.setScale(Math.min(1, 28 / src.height)); }
+    this._coinSrcH = 28;
+    if (this.textures.exists(coinKey)) { this._coinIcon = this.add.image(this.scale.width - 12 - 36, 18, coinKey).setOrigin(1, 0.5).setDepth(300); const src = this.textures.get(coinKey).getSourceImage(); if (src && src.width && src.height) { this._coinIcon.setScale(Math.min(1, 28 / src.height)); this._coinSrcH = src.height; } }
     this.scoreText = this.add.text(this.scale.width - 12, 12, 'Score: 0', { fontSize: '20px', color: '#ffffff', stroke: '#000000', strokeThickness: 4 }).setOrigin(1, 0).setDepth(300);
     this.debugText = this.add.text(12, 12, '', { fontSize: '11px', color: '#ffffff', backgroundColor: 'rgba(0,0,0,0.55)', padding: { x: 6, y: 4 } }).setDepth(100).setVisible(this._debugMode);
 
@@ -207,13 +254,17 @@ export default class GameScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-FOUR', () => this._spawnTestSide());
     this.input.keyboard.on('keydown-FIVE', () => this._forceChase());
     this.input.keyboard.on('keydown-SIX', () => this._endChaseEarly());
+    // Heat debug keys (Step 20)
+    this.input.keyboard.on('keydown-Y', () => this._heat.setHeat(90));
+    this.input.keyboard.on('keydown-U', () => this._heat.setHeat(100));
+    this.input.keyboard.on('keydown-I', () => this._heat.setHeat(0));
     this.input.keyboard.on('keydown-E', () => this.scene.start('EndingScene', { finalScore: 12345 }));
     this.input.keyboard.on('keydown-M', () => this._toggleMute());
     this.input.keyboard.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
     // GAS (accelerate) / NITRO / brake keys
     this.input.keyboard.on('keydown-W', () => { if (this.time.now < this._inputIgnoredUntil) return; this._accelerating = true; });
     this.input.keyboard.on('keydown-UP', () => { if (this.time.now < this._inputIgnoredUntil) return; this._accelerating = true; });
-    this.input.keyboard.on('keydown-SHIFT', () => { if (this.time.now < this._inputIgnoredUntil) return; this._nitroActive = true; });
+    this.input.keyboard.on('keydown-SHIFT', () => { if (this.time.now < this._inputIgnoredUntil) return; if (this._heat.overheated) return; this._nitroActive = true; });
     this.input.keyboard.on('keydown-S', () => { this._braking = true; });
     this.input.keyboard.on('keyup-W', () => this._accelerating = false);
     this.input.keyboard.on('keyup-UP', () => this._accelerating = false);
@@ -240,29 +291,26 @@ export default class GameScene extends Phaser.Scene {
 
     this._inputIgnoredUntil = this.time.now + 1500; // 1.5s get-ready delay
     this.scale.on('resize', this._onResize, this);
-    this.time.delayedCall(SPAWN_START_DELAY_MS, () => { this._spawnTimer = this.time.addEvent({ delay: this._currentSpawnInterval, loop: true, callback: () => { if (!this._spawnPaused && !this._frozen && !this._levelComplete) this.spawnTrafficRow(); } }); });
+    this.time.delayedCall(SPAWN_START_DELAY_MS, () => { this._spawnTimer = this.time.addEvent({ delay: this._currentSpawnInterval, loop: true, callback: () => { if (!this._spawnPaused && !this._frozen && !this._levelComplete && !this._paused) this.spawnTrafficRow(); } }); });
     this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
     this.events.once('destroy', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
   }
 
   _initSpeedHUD() {
+    // Every HUD piece is anchored to the play area by _layoutHUD() (never the window edges).
+    // --- speedometer (bottom left) ---
     this._speedoGfx = this.add.graphics().setDepth(200);
+    this._speedoNeedleGfx = this.add.graphics().setDepth(201);
     this._speedoNum = this.add.text(0, 0, '-- km/h', {
-      fontFamily: FONT_UI, fontSize: '14px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
+      fontFamily: FONT_UI, fontSize: '13px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
     }).setOrigin(0.5).setDepth(202);
 
-    this._nitroBg = this.add.graphics().setDepth(200);
-    this._nitroFill = this.add.graphics().setDepth(201);
-    this._nitroText = this.add.text(0, 0, 'NITRO 50%', {
-      fontFamily: FONT_UI, fontSize: '13px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
-    }).setOrigin(0.5, 1).setDepth(202);
-
+    // --- gang gap bar (left column, above the speedometer) ---
     this._gapBarBg = this.add.graphics().setDepth(200);
     this._gapBarFill = this.add.graphics().setDepth(201);
     this._gapLabel = this.add.text(0, 0, 'GANG GAP', {
       fontFamily: FONT_UI, fontSize: '11px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
     }).setOrigin(0, 1).setDepth(202);
-
     makeCanvasTexture(this, 'gang_marker', 18, 18, (ctx) => {
       ctx.fillStyle = '#ff2222';
       ctx.beginPath(); ctx.arc(9, 9, 8, 0, Math.PI * 2); ctx.fill();
@@ -273,63 +321,302 @@ export default class GameScene extends Phaser.Scene {
       ctx.fillText('!', 9, 9.5);
     });
     this._gapIcon = this.add.image(0, 0, 'gang_marker').setOrigin(0, 0.5).setDepth(203).setVisible(false);
+
+    // --- heat gauge (left column, above the gang gap bar) ---
+    this._heatGfx = this.add.graphics().setDepth(200);
+    this._heatLabel = this.add.text(0, 0, 'HEAT', {
+      fontFamily: FONT_UI, fontSize: '10px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
+    }).setOrigin(0, 1).setDepth(202);
+    this._heatLockText = this.add.text(0, 0, HEAT.lockedText, {
+      fontFamily: FONT_UI, fontSize: '10px', color: '#bbbbbb', stroke: '#000000', strokeThickness: 2
+    }).setOrigin(1, 1).setDepth(203).setVisible(false);
+    // ui_repair_tools may only be used if it is already loaded - never load it here.
+    this._heatIcon = null;
+    const heatIconKey = uiIconKey('repair_tools');
+    if (this.textures.exists(heatIconKey)) {
+      this._heatIcon = this.add.image(0, 0, heatIconKey).setOrigin(0, 0.5).setDepth(203);
+    }
+
+    // --- nitro bar (bottom right) ---
+    this._nitroBg = this.add.graphics().setDepth(200);
+    this._nitroFill = this.add.graphics().setDepth(201);
+    this._nitroText = this.add.text(0, 0, 'NITRO 50%', {
+      fontFamily: FONT_UI, fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
+    }).setOrigin(0.5, 1).setDepth(202);
+
+    // --- GAS / NITRO hold buttons (bottom right, above the nitro bar) ---
+    const mkHold = (label) => {
+      const rect = this.add.rectangle(0, 0, HUD.btnW, HUD.btnH, 0x1b1b1b, 0.8)
+        .setStrokeStyle(2, 0xffffff, 0.5).setDepth(210).setInteractive({ useHandCursor: true });
+      const txt = this.add.text(0, 0, label, { fontFamily: FONT_UI, fontSize: '11px', color: '#ffffff' }).setOrigin(0.5).setDepth(211);
+      return { rect, txt };
+    };
+    const gas = mkHold('GAS');
+    this._gasBtn = gas.rect; this._gasBtnText = gas.txt;
+    const nb = mkHold('NITRO');
+    this._nitroBtn = nb.rect; this._nitroBtnText = nb.txt;
+    this._gasBtn.on('pointerdown', () => { if (this._heat.overheated) return; this._accelerating = true; });
+    this._gasBtn.on('pointerup', () => { this._accelerating = false; });
+    this._gasBtn.on('pointerout', () => { this._accelerating = false; });
+    this._nitroBtn.on('pointerdown', () => { if (this._heat.overheated) return; this._nitroActive = true; });
+    this._nitroBtn.on('pointerup', () => { this._nitroActive = false; });
+    this._nitroBtn.on('pointerout', () => { this._nitroActive = false; });
+
+    // --- pause button (top left) ---
+    this._pauseBtnBg = this.add.circle(0, 0, HUD.pauseSize / 2, 0x000000, 0.35)
+      .setStrokeStyle(2, 0xffffff, 0.55).setDepth(210).setInteractive({ useHandCursor: true });
+    this._pauseBtnIcon = this.add.graphics().setDepth(211);
+    this._pauseBtnBg.on('pointerdown', () => this._togglePause());
+
+    // --- centered status texts (inside the play area) ---
+    this._heatStatusText = this.add.text(0, 0, '', {
+      fontFamily: FONT_UI, fontSize: '22px', color: '#ff8844', stroke: '#000000', strokeThickness: 5
+    }).setOrigin(0.5).setDepth(300).setVisible(false);
+    this._overheatText = this.add.text(0, 0, '', {
+      fontFamily: FONT_UI, fontSize: '26px', color: '#ff3333', stroke: '#000000', strokeThickness: 6
+    }).setOrigin(0.5).setDepth(300).setVisible(false);
+    this._heatHintText = this.add.text(0, 0, HEAT.hintText, {
+      fontFamily: FONT_UI, fontSize: '14px', color: '#ffffff',
+      backgroundColor: 'rgba(0,0,0,0.55)', padding: { x: 8, y: 5 }
+    }).setOrigin(0.5).setDepth(300).setVisible(false);
+
+    this._layoutHUD();
   }
 
-  _updateSpeedHUD() {
-    const w = this.scale.width;
-    const h = this.scale.height;
+  // Anchor the whole HUD to the play area from layout.js and recompute on resize.
+  _layoutHUD() {
+    if (!this.L) return;
+    const P = this.L.playRect;
+    const hs = Math.min(1, P.width / HUD.baseWidth);
+    this._hudScale = hs;
+    const pad = Math.max(4, HUD.pad * hs);
+    const left = P.left + pad;
+    const right = P.right - pad;
+    const top = P.top;
+    const bottom = P.bottom - pad;
+    const cx = (P.left + P.right) / 2;
+    const fs = (n) => Math.max(8, Math.round(n * hs));
 
-    // --- Speedometer gauge (bottom-left) ---
+    // ---- top row ----
+    const progX = left;
+    const progY = top + HUD.progressY * hs;
+    const progW = Math.max(20, right - left);
+    const progH = Math.max(2, HUD.progressH * hs);
+    const cdY = top + HUD.countdownY * hs;
+    const cdH = Math.max(2, HUD.countdownH * hs);
+    const pauseR = Math.max(8, (HUD.pauseSize * hs) / 2);
+    const pauseX = left + pauseR;
+    const pauseY = top + HUD.topRowY * hs + pauseR;
+    const scoreSize = fs(HUD.scoreFontSize);
+    const scoreY = top + HUD.topRowY * hs + HUD.scoreTopGap * hs;
+
+    this._pauseBtnBg.setPosition(pauseX, pauseY).setScale(hs);
+    this._pauseBtnIcon.clear();
+    const pBarW = Math.max(2, HUD.pauseIconBarW * hs);
+    const pBarH = Math.max(4, HUD.pauseIconBarH * hs);
+    const barGap = HUD.pauseIconGap * hs;
+    this._pauseBtnIcon.fillStyle(0xffffff, 0.95);
+    this._pauseBtnIcon.fillRect(pauseX - barGap / 2 - pBarW, pauseY - pBarH / 2, pBarW, pBarH);
+    this._pauseBtnIcon.fillRect(pauseX + barGap / 2, pauseY - pBarH / 2, pBarW, pBarH);
+
+    this.scoreText.setPosition(right, scoreY).setFontSize(scoreSize);
+    if (this._coinIcon) {
+      const coinS = Math.min(hs, (scoreSize * 1.2) / Math.max(1, this._coinSrcH || 28));
+      this._coinIcon.setScale(coinS).setPosition(right - this.scoreText.width - 6 * hs, scoreY + scoreSize * 0.5);
+    }
+
+    // ---- left column: speedometer -> gang gap -> heat (stacked upward) ----
+    const line = Math.max(3, HUD.speedoLine * hs);
+    const sr = Math.max(14, HUD.speedoRadius * hs);
+    const speedoX = left + sr + line / 2;
+    const speedoY = bottom - sr - line / 2;
+    const gaugeW = Math.max(40, Math.min(HUD.gaugeWidth * hs, (right - left) * 0.5));
+    const barH = Math.max(3, HUD.barH * hs);
+    const labelSize = fs(HUD.labelFontSize);
+    const heatLabelSize = fs(HUD.heatFontSize);
+    const stackGap = Math.max(3, HUD.stackGap * hs);
+    const gapBarY = speedoY - sr - stackGap - barH;
+    const gapLabelY = gapBarY - 2 * hs;
+    const heatBarY = gapLabelY - labelSize - stackGap - barH;
+    const heatLabelY = heatBarY - 2 * hs;
+
+    this._speedoNum.setFontSize(fs(HUD.speedoFontSize));
+    this._gapLabel.setPosition(left + 22 * hs, gapLabelY).setFontSize(labelSize);
+    this._gapIcon.setPosition(left, gapBarY + barH / 2).setScale(hs);
+    this._heatLabel.setPosition(left + 12 * hs, heatLabelY).setFontSize(heatLabelSize);
+    this._heatLockText.setPosition(left + gaugeW, heatLabelY).setFontSize(heatLabelSize);
+    if (this._heatIcon) {
+      this._heatIcon.setPosition(left, heatLabelY - heatLabelSize / 2)
+        .setScale(Math.min(hs, (heatLabelSize * 1.3) / Math.max(1, this._heatIcon.height)));
+    }
+
+    // ---- right column: nitro bar + GAS/NITRO buttons ----
+    const nitroW = Math.max(50, Math.min(HUD.nitroWidth * hs, (right - left) * 0.45));
+    const nitroH = Math.max(4, HUD.nitroH * hs);
+    const nitroX = right - nitroW;
+    const nitroY = bottom - nitroH;
+    const nitroFont = fs(HUD.nitroFontSize);
+    this._nitroText.setFontSize(nitroFont).setPosition(nitroX + nitroW / 2, nitroY - 2 * hs);
+
+    const btnW = Math.max(28, HUD.btnW * hs);
+    const btnH = Math.max(12, HUD.btnH * hs);
+    const btnGap = HUD.btnGap * hs;
+    const gasX = right - btnW / 2;
+    const nitroBtnX = right - btnW - btnGap - btnW / 2;
+    const btnY = nitroY - nitroFont - 8 * hs - btnH / 2;
+    const btnFont = fs(HUD.btnFontSize);
+    /** @type {any[]} */
+    const btnDefs = [[this._gasBtn, this._gasBtnText, gasX], [this._nitroBtn, this._nitroBtnText, nitroBtnX]];
+    btnDefs.forEach(([rect, txt, x]) => {
+      rect.setPosition(x, btnY).setScale(hs);
+      txt.setPosition(x, btnY).setFontSize(btnFont);
+    });
+
+    // ---- centered texts and overlays ----
+    const statusSize = fs(HUD.statusFontSize);
+    this._heatStatusText.setPosition(cx, top + P.height * 0.3).setFontSize(statusSize);
+    this._overheatText.setPosition(cx, top + P.height * 0.3 + statusSize * 1.6).setFontSize(fs(HUD.overheatFontSize));
+    this._heatHintText.setPosition(cx, top + HUD.hintTopOffset * hs).setFontSize(fs(HUD.hintFontSize)).setWordWrapWidth(P.width - 24, true);
+
+    if (this.chaseText) this.chaseText.setPosition(cx, top + P.height * 0.18).setWordWrapWidth(P.width - 40, true);
+    if (this.escapedText) this.escapedText.setPosition(cx, top + P.height * 0.42);
+    if (this.levelBanner) this.levelBanner.setPosition(cx, top + P.height * 0.1);
+    if (this.levelCompleteText) this.levelCompleteText.setPosition(cx, top + P.height * 0.5).setWordWrapWidth(P.width - 40, true);
+    if (this.debugText) this.debugText.setPosition(left, pauseY + pauseR + 8 * hs);
+
+    // ---- rects (design boxes) used by the automated overlap check ----
+    const rr = (x, y, w, h) => ({ x, y, w: Math.max(0, w), h: Math.max(0, h) });
+    this._hudRects = {
+      progress: rr(progX, progY, progW, progH),
+      countdown: rr(progX, cdY, progW, cdH),
+      pause: rr(pauseX - pauseR, pauseY - pauseR, pauseR * 2, pauseR * 2),
+      score: rr(right - this.scoreText.width, scoreY, this.scoreText.width, scoreSize),
+      speedo: rr(speedoX - sr - line / 2, speedoY - sr - line / 2, (sr + line / 2) * 2, (sr + line / 2) * 2),
+      gap: rr(left, gapLabelY - labelSize, gaugeW, gapBarY + barH - (gapLabelY - labelSize)),
+      heat: rr(left, heatLabelY - heatLabelSize, gaugeW, heatBarY + barH - (heatLabelY - heatLabelSize)),
+      nitro: rr(nitroX, nitroY - nitroFont, nitroW, nitroH + nitroFont),
+      gasBtn: rr(gasX - btnW / 2, btnY - btnH / 2, btnW, btnH),
+      nitroBtn: rr(nitroBtnX - btnW / 2, btnY - btnH / 2, btnW, btnH)
+    };
+
+    // ---- geometry used by the per-frame drawing ----
+    this._hud = {
+      hs, pad, left, right, top, bottom, cx,
+      progX, progY, progW, progH, cdY, cdH,
+      speedoX, speedoY, sr, line,
+      gapX: left, gapBarY, gapBarW: gaugeW, barH,
+      heatX: left, heatBarY, heatBarW: gaugeW, heatLabelY,
+      nitroX, nitroY, nitroW, nitroH
+    };
+  }
+
+  _updateSpeedHUD(time) {
+    const hud = this._hud;
+    if (!hud || !this._heat) return;
+
+    // --- speedometer: unchanged arc, plus a needle colored by heat ---
     const speed = this._currentSpeedKmh;
-    const sx = 65;
-    const sy = h - 178;
-    const sr = 40;
     const startA = Math.PI * 0.75;
     const endA = Math.PI * 2.25;
     const maxSpeed = Math.max(1, this.nitroTopSpeed);
     const pct = Math.max(0, Math.min(1, speed / maxSpeed));
     const speedColor = speed < this.safeSpeed ? 0xff4444 : (speed < this.topSpeed ? 0xffd700 : 0xff8800);
-    this._speedoGfx.clear();
-    this._speedoGfx.lineStyle(8, 0x222222, 0.85);
-    this._speedoGfx.beginPath();
-    this._speedoGfx.arc(sx, sy, sr, startA, endA, false);
-    this._speedoGfx.strokePath();
-    this._speedoGfx.lineStyle(8, speedColor, 1);
-    this._speedoGfx.beginPath();
-    this._speedoGfx.arc(sx, sy, sr, startA, startA + (endA - startA) * pct, false);
-    this._speedoGfx.strokePath();
-    this._speedoNum.setPosition(sx, sy + 6).setText(`${speed.toFixed(0)} km/h`);
+    const g = this._speedoGfx;
+    g.clear();
+    g.lineStyle(hud.line, 0x222222, 0.85);
+    g.beginPath();
+    g.arc(hud.speedoX, hud.speedoY, hud.sr, startA, endA, false);
+    g.strokePath();
+    g.lineStyle(hud.line, speedColor, 1);
+    g.beginPath();
+    g.arc(hud.speedoX, hud.speedoY, hud.sr, startA, startA + (endA - startA) * pct, false);
+    g.strokePath();
+    this._speedoNum.setPosition(hud.speedoX, hud.speedoY + hud.sr * 0.35).setText(`${speed.toFixed(0)} km/h`);
     this._speedoNum.setColor(speed < this.safeSpeed ? '#ff6666' : (speed < this.topSpeed ? '#ffd700' : '#ff8800'));
 
-    // --- Nitro bar (bottom-right) ---
+    const needleA = startA + (endA - startA) * pct;
+    const needleColor = this._heat.overheated ? 0xff2222 : (this._heat.heat > HEAT.warmThreshold ? 0xff8800 : 0xffffff);
+    const ng = this._speedoNeedleGfx;
+    ng.clear();
+    ng.lineStyle(Math.max(1, hud.line * 0.3), needleColor, 1);
+    ng.beginPath();
+    ng.moveTo(hud.speedoX, hud.speedoY);
+    ng.lineTo(hud.speedoX + Math.cos(needleA) * (hud.sr - hud.line), hud.speedoY + Math.sin(needleA) * (hud.sr - hud.line));
+    ng.strokePath();
+
+    // --- nitro bar (bottom right) ---
     const nitroPct = Math.max(0, Math.min(100, this._nitroLevel));
-    const nx = w - 190;
-    const ny = h - 44;
-    const nw = 160;
-    const nh = 16;
     this._nitroBg.clear();
     this._nitroBg.fillStyle(0x333333, 0.9);
-    this._nitroBg.fillRect(nx, ny, nw, nh);
+    this._nitroBg.fillRect(hud.nitroX, hud.nitroY, hud.nitroW, hud.nitroH);
     this._nitroFill.clear();
     this._nitroFill.fillStyle(this._nitroActive ? 0xffd700 : 0x44dd44, 1);
-    this._nitroFill.fillRect(nx, ny, nw * nitroPct / 100, nh);
-    this._nitroText.setPosition(nx + nw / 2, ny - 4).setText(`NITRO ${nitroPct.toFixed(0)}%`);
+    this._nitroFill.fillRect(hud.nitroX, hud.nitroY, hud.nitroW * nitroPct / 100, hud.nitroH);
+    this._nitroText.setText(`NITRO ${nitroPct.toFixed(0)}%`);
 
-    // --- Gang gap bar (above bottom HUD) ---
-    const gx = 30;
-    const gw = Math.max(40, w - 60);
-    const gy = h - 92;
-    const gh = 10;
+    // --- gang gap bar (left column) ---
     const gapPct = Math.max(0, Math.min(1, this._gangGap / Speed.GANG_GAP.start));
     const gapColor = this._gangGapDirection < 0 ? 0xff2222 : (this._gangGapDirection > 0 ? 0x44dd44 : 0xffff00);
     this._gapBarBg.clear();
     this._gapBarBg.fillStyle(0x333333, 0.9);
-    this._gapBarBg.fillRect(gx, gy, gw, gh);
+    this._gapBarBg.fillRect(hud.gapX, hud.gapBarY, hud.gapBarW, hud.barH);
     this._gapBarFill.clear();
     this._gapBarFill.fillStyle(gapColor, 0.95);
-    this._gapBarFill.fillRect(gx, gy, gw * gapPct, gh);
-    this._gapLabel.setPosition(gx + 24, gy - 3);
-    this._gapIcon.setPosition(gx + 2, gy + gh / 2);
+    this._gapBarFill.fillRect(hud.gapX, hud.gapBarY, hud.gapBarW * gapPct, hud.barH);
+
+    // --- heat gauge ---
+    this._updateHeatHUD(time);
+
+    // --- dim the GAS/NITRO buttons while locked ---
+    const dim = this._heat.overheated ? 0.35 : 1;
+    [this._gasBtn, this._gasBtnText, this._nitroBtn, this._nitroBtnText].forEach((o) => o.setAlpha(dim));
+  }
+
+  _updateHeatHUD(time) {
+    const hud = this._hud;
+    const g = this._heatGfx;
+    if (!hud || !g) return;
+    const value = this._heat.heat;
+    const col = heatColor(value);
+    const x = hud.heatX;
+    const y = hud.heatBarY;
+    const w = hud.heatBarW;
+    const h = hud.barH;
+
+    g.clear();
+    // background
+    g.fillStyle(0x111111, 0.85);
+    g.fillRect(x, y, w, h);
+    // safe band (below WARM) + tick where the safe band ends
+    g.fillStyle(0x44cc44, 0.22);
+    g.fillRect(x, y, w * (HEAT.warmThreshold / HEAT.max), h);
+    // fill
+    g.fillStyle(col, 1);
+    g.fillRect(x, y, w * (value / HEAT.max), h);
+    const tickX = x + w * (HEAT.warmThreshold / HEAT.max);
+    g.fillStyle(0xffffff, 0.9);
+    g.fillRect(tickX - 1, y - 2, 2, h + 4);
+    // border: flashing red above the HOT threshold
+    if (value >= HEAT.hotThreshold) {
+      const pulse = this._animQuality === 'low' ? 1 : 0.45 + 0.55 * Math.abs(Math.sin(time * 0.001 * Math.PI * HEAT.hotTextPulseHz));
+      g.lineStyle(2, 0xff2222, pulse);
+    } else {
+      g.lineStyle(1, 0xffffff, 0.35);
+    }
+    g.strokeRect(x - 1, y - 1, w + 2, h + 2);
+    // thermometer icon (code-drawn unless ui_repair_tools was already loaded)
+    if (!this._heatIcon) {
+      const ix = x + 4;
+      const iy = hud.heatLabelY;
+      g.fillStyle(0xffffff, 0.9);
+      g.fillRect(ix, iy - 8, 3, 6);
+      g.fillCircle(ix + 1.5, iy - 9, 2.5);
+      g.fillStyle(col, 1);
+      g.fillRect(ix + 0.8, iy - 7, 1.4, 5);
+      g.fillCircle(ix + 1.5, iy - 9, 1.4);
+    }
+    // grey LOCKED text while overheated
+    this._heatLockText.setVisible(this._heat.overheated);
   }
 
   _updateGangGapIndicator(belowThreshold) {
@@ -397,6 +684,7 @@ export default class GameScene extends Phaser.Scene {
   _endChaseSuccess() {
     this.chaseSM.endChaseToNormal(CHASE_GRACE_MS);
     this._score += ESCAPE_BONUS; this.scoreText.setText(`Score: ${this._score}`);
+    if (this._heat) this._heat.applyDelta(-HEAT.escapedCool);
     try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
     this._playSfx('escaped');
     try { vibrate(60); } catch (e) {}
@@ -408,6 +696,7 @@ export default class GameScene extends Phaser.Scene {
     if (this.chaseSM.getState() === CHASE_STATES.GAME_OVER || this._frozen) return;
     this._deathCause = cause; this.chaseSM.setGameOver(); this._frozen = true;
     if (this._spawnTimer) this._spawnTimer.paused = true;
+    this._onHeatRunEnd();
     try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
     this._stopNitroSound();
     this._playSfx('crash');
@@ -422,6 +711,7 @@ export default class GameScene extends Phaser.Scene {
     if (this._levelComplete) return;
     this._levelComplete = true; this._frozen = true;
     if (this._spawnTimer) this._spawnTimer.paused = true;
+    this._onHeatRunEnd();
     this.chaseSM.setGameOver();
     try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch (e) {}
     this._stopNitroSound();
@@ -520,12 +810,7 @@ export default class GameScene extends Phaser.Scene {
         }
       }
     }
-    if (this._coinIcon) this._coinIcon.setPosition(w - 12 - 36, 18);
-    if (this.scoreText) this.scoreText.setPosition(w - 12, 12);
-    if (this.chaseText) this.chaseText.setPosition(w / 2, 160).setWordWrapWidth(w - 40);
-    if (this.escapedText) this.escapedText.setPosition(w / 2, h / 2 - 80);
-    if (this.levelBanner) this.levelBanner.setPosition(w / 2, 120);
-    if (this.levelCompleteText) this.levelCompleteText.setPosition(w / 2, h / 2).setWordWrapWidth(w - 40);
+    if (this._hud) this._layoutHUD();
     if (this._gradeOverlay) { this._gradeOverlay.setPosition(w/2,h/2); this._gradeOverlay.setSize(w,h); }
     if (this._vignetteGfx && this._animQuality !== 'low') {
       this._vignetteGfx.clear();
@@ -547,6 +832,7 @@ export default class GameScene extends Phaser.Scene {
     if (this._roadRefreshTimer) { this._roadRefreshTimer.remove(false); this._roadRefreshTimer = null; }
     if (this._levelCompleteTimer) { this._levelCompleteTimer.remove(false); this._levelCompleteTimer = null; }
     if (this.dustEmitter) { this.dustEmitter.stop(); this.dustEmitter.destroy(); this.dustEmitter = null; }
+    if (this._smokeEmitter) { this._smokeEmitter.stop(); this._smokeEmitter.destroy(); this._smokeEmitter = null; this._smokeOn = false; }
   }
 
   _stopNitroSound() {
@@ -649,7 +935,7 @@ export default class GameScene extends Phaser.Scene {
     const laneW = L.lanesX[1] - L.lanesX[0];
     const scale = (laneW * TRAFFIC_TYPES[key].laneWidthFrac) / src.width;
     v.setTexture(key).setScale(scale).setPosition(L.lanesX[lane], y).setActive(true).setVisible(true).setAngle(0).setAlpha(1);
-    v.lane = lane; v.trafficKey = key;
+    v.lane = lane; v.trafficKey = key; v._passedHero = false;
     v.vehicleSpeed = this.scrollSpeed + TRAFFIC_TYPES[key].speedMul;
     const sw = (v.displayWidth * 0.8) / 80;
     const sh = (v.displayHeight * 0.22) / 40;
@@ -707,18 +993,21 @@ export default class GameScene extends Phaser.Scene {
 
   update(time, delta) {
     const dt = delta / 1000; const dtMs = delta;
-    if (!this._frozen && !this._levelComplete) {
+    if (!this._frozen && !this._levelComplete && !this._paused) {
       this.levelElapsed += dt;
 
       // -------- SPEED MODEL: accelerate/brake/nitro/gang gap ----------
       if (time >= this._inputIgnoredUntil) {
         const safeSpeed = Speed.SAFE_SPEED[this.level] || Speed.SAFE_SPEED[1];
         this.safeSpeed = safeSpeed;
-        if (this._nitroActive && this._nitroLevel <= Speed.NITRO.minToStart) this._nitroActive = false;
-        const nitroEngaged = this._nitroActive && this._nitroLevel > Speed.NITRO.minToStart;
+        // OVERHEATED locks accelerate + nitro (steering and braking stay responsive)
+        const locked = this._heat.overheated;
+        if (this._nitroActive && (this._nitroLevel <= Speed.NITRO.minToStart || locked)) this._nitroActive = false;
+        const nitroEngaged = !locked && this._nitroActive && this._nitroLevel > Speed.NITRO.minToStart;
 
         let target;
-        if (nitroEngaged) target = this.nitroTopSpeed;
+        if (locked) target = this.idleSpeed; // pushed down smoothly even while W is held
+        else if (nitroEngaged) target = this.nitroTopSpeed;
         else if (this._braking) target = this.idleSpeed;
         else if (this._accelerating) target = this.topSpeed;
         else target = this.cruiseSpeed;
@@ -770,6 +1059,18 @@ export default class GameScene extends Phaser.Scene {
         if (this.chaseSM.getState() === CHASE_STATES.CHASED) {
           this.scrollSpeed *= 1.1;
         }
+
+        // -------- ENGINE HEAT (overheat) --------
+        const heatEv = this._heat.update(dt, {
+          speed: this._currentSpeedKmh,
+          idleSpeed: this.idleSpeed,
+          cruiseSpeed: this.cruiseSpeed,
+          topSpeed: this.topSpeed,
+          nitroActive: nitroEngaged,
+          braking: this._braking,
+          levelElapsedSec: this.levelElapsed
+        });
+        this._handleHeatEvents(heatEv, time);
       } else {
         this.scrollSpeed = this.baseSpeed;
       }
@@ -884,6 +1185,7 @@ export default class GameScene extends Phaser.Scene {
         const mul = (TRAFFIC_TYPES[v.trafficKey] && TRAFFIC_TYPES[v.trafficKey].speedMul) || 0;
         v.vehicleSpeed = (this.scrollSpeed || this.baseSpeed) + mul;
         v.y += v.vehicleSpeed * dt;
+        this._checkNearMiss(v);
         v.shadow.x = v.x + 2;
         v.shadow.y = v.y + v.displayHeight * 0.34;
         if (v.y - v.displayHeight > this.scale.height + 40) { this._seenVehicles.delete(v._hitId); v.setActive(false).setVisible(false).setPosition(-100, -100); v.shadow.setActive(false).setVisible(false).setPosition(-100, -100); v.trafficKey = null; v.lane = -1; }
@@ -961,8 +1263,9 @@ export default class GameScene extends Phaser.Scene {
       });
     }
 
-    // HUD: speedometer, nitro bar, gang gap bar
-    this._updateSpeedHUD();
+    // HUD: speedometer, nitro bar, gang gap bar, heat gauge + heat effects
+    this._updateHeatEffects(time);
+    this._updateSpeedHUD(time);
     this._updateGangGapIndicator(this._gangGap < Speed.GANG_GAP.warningThreshold);
 
     if (this.debugText.visible) {
@@ -970,7 +1273,123 @@ export default class GameScene extends Phaser.Scene {
       const fps = Math.round(this.game.loop.actualFps || 0);
       const de = /** @type {any} */ (this.dustEmitter);
       const parts = de ? (de.getAliveParticleCount ? de.getAliveParticleCount() : 0) : 0;
-      this.debugText.setText(`L${this.level} ${st} Chase:${tLeft.toFixed(1)}s Prog:${Math.round(prog * 100)}%\nAnimQ:${this._animQuality} FPS:${fps} Dust:${parts}\nSpeed:${this._currentSpeedKmh.toFixed(1)} worldS:${this.scrollSpeed.toFixed(0)} gangG:${this._gangGap.toFixed(1)} safeS:${this.safeSpeed.toFixed(1)} nitro:${this._nitroActive}`);
+      const hs = this._heat;
+      this.debugText.setText(`L${this.level} ${st} Chase:${tLeft.toFixed(1)}s Prog:${Math.round(prog * 100)}%\nAnimQ:${this._animQuality} FPS:${fps} Dust:${parts}\nSpeed:${this._currentSpeedKmh.toFixed(1)} worldS:${this.scrollSpeed.toFixed(0)} gangG:${this._gangGap.toFixed(1)} safeS:${this.safeSpeed.toFixed(1)} nitro:${this._nitroActive}\nHeat:${hs.heat.toFixed(1)} ${hs.state} rate:${hs.rate.toFixed(1)}/s lock:${hs.lockTimeLeft.toFixed(1)}s`);
+    }
+  }
+
+  _handleHeatEvents(ev, time) {
+    if (!ev) return;
+    if (ev.enteredHot) this._setHeatStatus(HEAT.hotText, '#ff6644', time + HEAT.hotTextMs);
+    if (ev.overheatStarted) {
+      this._nitroActive = false;
+      this._stopNitroSound();
+      this._overheatText.setText(HEAT.overheatedText).setVisible(true);
+    }
+    if (ev.recovered) {
+      this._overheatText.setVisible(false);
+      this._setHeatStatus(HEAT.cooledText, '#44ff44', time + HEAT.cooledTextMs);
+    }
+    if (ev.hintTriggered && !this._heatHintShownInSave()) {
+      this._markHeatHintShown();
+      this._heatHintText.setVisible(true);
+      this._heatHintUntil = time + HEAT.hintTextMs;
+    }
+  }
+
+  _setHeatStatus(text, color, until) {
+    if (!this._heatStatusText) return;
+    this._heatStatusText.setText(text).setColor(color).setVisible(true);
+    this._heatStatusUntil = until;
+  }
+
+  _heatHintShownInSave() {
+    try { return localStorage.getItem(HEAT.hintStorageKey) === '1'; } catch (e) { return false; }
+  }
+
+  _markHeatHintShown() {
+    try { localStorage.setItem(HEAT.hintStorageKey, '1'); } catch (e) {}
+  }
+
+  _updateHeatEffects(time) {
+    if (!this._heat) return;
+    const active = !this._paused && !this._frozen && !this._levelComplete;
+    const st = this._heat.state;
+
+    // smoke (WARM) / heavy smoke (HOT) / red steam (OVERHEATED)
+    const em = this._smokeEmitter;
+    if (em) {
+      const showSmoke = active && this._animQuality === 'high' && st !== HEAT_STATES.NORMAL;
+      if (!showSmoke) {
+        if (this._smokeOn) { em.stop(); this._smokeOn = false; }
+      } else {
+        const freq = st === HEAT_STATES.OVERHEATED ? HEAT.smokeFrequencyOverheated : (st === HEAT_STATES.HOT ? HEAT.smokeFrequencyHot : HEAT.smokeFrequencyWarm);
+        const tint = st === HEAT_STATES.OVERHEATED ? HEAT.smokeTintOverheated : HEAT.smokeTintWarm;
+        em.setPosition(this.hero.x, this.hero.y + this.hero.displayHeight * 0.25);
+        // setFrequency() resets the emitter's flow counter, so only call it on change.
+        if (this._smokeFreq !== freq) { em.setFrequency(freq); this._smokeFreq = freq; }
+        if (this._smokeTint !== tint) { em.setParticleTint(tint); this._smokeTint = tint; }
+        // Track it ourselves: ParticleEmitter#on is not reliable at runtime and
+        // calling start() every frame resets emission.
+        if (!this._smokeOn) { em.start(); this._smokeOn = true; }
+      }
+    }
+
+    // short-lived texts
+    if (this._heatStatusText.visible && time > this._heatStatusUntil) this._heatStatusText.setVisible(false);
+    if (this._heatHintText.visible && time > this._heatHintUntil) this._heatHintText.setVisible(false);
+    if (this._overheatText.visible && !this._heat.overheated) this._overheatText.setVisible(false);
+
+    if (!active) return;
+
+    // 1px at most, only while HOT and only in high quality
+    if (st === HEAT_STATES.HOT && this._animQuality === 'high' && time - this._lastHotShake >= HEAT.hotShakeIntervalMs) {
+      this._lastHotShake = time;
+      this.cameras.main.shake(HEAT.hotShakeMs, HEAT.hotShakeIntensity);
+    }
+    // rough engine sputter placeholder
+    if ((st === HEAT_STATES.HOT || st === HEAT_STATES.OVERHEATED) && time - this._lastSputter >= HEAT.sputterIntervalMs) {
+      this._lastSputter = time;
+      this._sputter();
+    }
+  }
+
+  _sputter() {
+    if (this._animQuality === 'low' || this._muted || !this._sfxOn) return;
+    try {
+      const snd = /** @type {any} */ (this.sound);
+      const ctx = snd && snd.context;
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(HEAT.sputterFreqMin + Math.random() * (HEAT.sputterFreqMax - HEAT.sputterFreqMin), now);
+      gain.gain.setValueAtTime(HEAT.sputterGain, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + HEAT.sputterDurationSec);
+      osc.start(now);
+      osc.stop(now + HEAT.sputterDurationSec);
+    } catch (e) {}
+  }
+
+  _onHeatRunEnd() {
+    if (this._heat) this._heat.unlockAll();
+    if (this._smokeEmitter) { this._smokeEmitter.stop(); this._smokeOn = false; }
+    if (this._overheatText) this._overheatText.setVisible(false);
+    if (this._heatStatusText) this._heatStatusText.setVisible(false);
+  }
+
+  _checkNearMiss(v) {
+    if (!v.active || v._passedHero || !this.hero) return;
+    if (v.y <= this.hero.y + this.hero.displayHeight * 0.5) return;
+    v._passedHero = true;
+    if (this._seenVehicles.has(v._hitId)) return;
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const laneW = Math.max(1, L.lanesX[1] - L.lanesX[0]);
+    if (Math.abs(v.x - this.hero.x) <= laneW * HEAT.nearMissLaneFrac) {
+      this._heat.applyDelta(-HEAT.nearMissCool);
     }
   }
 
@@ -985,7 +1404,17 @@ export default class GameScene extends Phaser.Scene {
   _togglePause() {
     if (this._levelComplete) return;
     this._paused = !this._paused;
-    if (this._paused) this._showPauseOverlay(); else this._hidePauseOverlay();
+    if (this._paused) {
+      // Pause releases everything; the heat value itself is kept.
+      this._accelerating = false;
+      this._braking = false;
+      this._nitroActive = false;
+      this._swipeStart = null;
+      this._stopNitroSound();
+      this._showPauseOverlay();
+    } else {
+      this._hidePauseOverlay();
+    }
   }
 
   _showPauseOverlay() {

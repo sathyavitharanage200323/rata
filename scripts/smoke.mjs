@@ -226,6 +226,151 @@ async function main() {
     }
     await page.screenshot({ path: path.join(OUT_DIR, 'game_scene_mobile.png') });
 
+    // ---------------- Step 20: HUD anchoring at 4 sizes ----------------
+    const hudSizes = [[1920, 1080], [1366, 768], [390, 844], [844, 390]];
+    const hudChecks = {};
+    for (const [vw, vh] of hudSizes) {
+      await page.setViewportSize({ width: vw, height: vh });
+      await sleep(300);
+      await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+      await sleep(700);
+      const check = await page.evaluate(() => {
+        const g = window.__game;
+        const s = g.scene.getScene('GameScene');
+        if (!s || !s.L || !s._hudRects) return null;
+        const P = s.L.playRect;
+        const rects = s._hudRects;
+        const names = Object.keys(rects);
+        const overlaps = [];
+        for (let i = 0; i < names.length; i++) {
+          for (let j = i + 1; j < names.length; j++) {
+            const a = rects[names[i]], b = rects[names[j]];
+            const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+            const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+            if (ox > 1 && oy > 1) overlaps.push(names[i] + '+' + names[j]);
+          }
+        }
+        const outside = names.filter((n) => {
+          const r = rects[n];
+          return r.x < P.left - 1 || r.y < P.top - 1 || r.x + r.w > P.right + 1 || r.y + r.h > P.bottom + 1;
+        });
+        return {
+          playRect: [Math.round(P.left), Math.round(P.top), Math.round(P.width), Math.round(P.height)],
+          hudScale: +s._hudScale.toFixed(3),
+          overlaps, outside,
+          rects: Object.fromEntries(names.map((n) => [n, [Math.round(rects[n].x), Math.round(rects[n].y), Math.round(rects[n].w), Math.round(rects[n].h)]]))
+        };
+      });
+      hudChecks[`${vw}x${vh}`] = check;
+      console.log(`HUD ${vw}x${vh}:`, check ? `scale=${check.hudScale} play=${check.playRect.join('x')} overlaps=[${check.overlaps.join(',')}] outside=[${check.outside.join(',')}]` : 'no HUD');
+      if (!check) {
+        errors.push({ type: 'hud-check', text: `HUD check failed at ${vw}x${vh}: no HUD data` });
+        continue;
+      }
+      if (check.overlaps.length) errors.push({ type: 'hud-check', text: `HUD elements overlap at ${vw}x${vh}: ${check.overlaps.join(', ')}` });
+      if (check.outside.length) errors.push({ type: 'hud-check', text: `HUD elements outside the play area at ${vw}x${vh}: ${check.outside.join(', ')}` });
+      await page.screenshot({ path: path.join(OUT_DIR, `hud_${vw}x${vh}.png`) });
+    }
+    // back to desktop for the heat run
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await sleep(300);
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await sleep(700);
+
+    // ---------------- Step 20: heat / overheat ----------------
+    // Isolate the heat system: stop spawning and clear traffic so the run cannot
+    // end in a traffic crash while we are measuring heat.
+    await page.evaluate(() => {
+      const s = window.__game.scene.getScene('GameScene');
+      s._spawnPaused = true;
+      s.trafficGroup.getChildren().forEach((v) => {
+        v.setActive(false).setVisible(false).setPosition(-100, -100);
+        if (v.shadow) v.shadow.setActive(false).setVisible(false).setPosition(-100, -100);
+      });
+      s._gangGap = 100;
+      // give the heat scenario a full level window (past the 5s start cap)
+      s.levelElapsed = 10;
+    });
+    const readHeat = () => page.evaluate(() => {
+      const g = window.__game;
+      if (g.scene.isActive('GameScene')) {
+        const s = g.scene.getScene('GameScene');
+        if (!s || !s._heat) return null;
+        const em = s._smokeEmitter;
+        return {
+          level: s.level,
+          heat: +s._heat.heat.toFixed(1), state: s._heat.state, locked: s._heat.overheated,
+          speed: +s._currentSpeedKmh.toFixed(1), gap: +s._gangGap.toFixed(1),
+          smoke: em && em.getAliveParticleCount ? em.getAliveParticleCount() : 0
+        };
+      }
+      const go = g.scene.getScene('GameOverScene');
+      if (g.scene.isActive('GameOverScene') && go) return { gameOver: true, cause: go.cause, causeText: go._goCauseTxt ? go._goCauseTxt.text : null };
+      return { other: g.scene.getScenes(true).map((x) => x.scene.key) };
+    });
+
+    await page.keyboard.down('KeyW');
+    let heat15 = null;
+    const heatStart = Date.now();
+    while (Date.now() - heatStart < 15000) {
+      heat15 = await readHeat();
+      if (!heat15 || heat15.gameOver) break;
+      await sleep(300);
+    }
+    console.log('Heat after ~15s holding W:', JSON.stringify(heat15));
+    if (!heat15 || (heat15.state !== 'HOT' && heat15.state !== 'OVERHEATED')) {
+      errors.push({ type: 'heat-check', text: 'Heat did not reach HOT/OVERHEATED after 15s of W: ' + JSON.stringify(heat15) });
+    }
+
+    // keep holding W until the overheat lock engages
+    let lockedState = heat15;
+    for (let i = 0; i < 50 && !(lockedState && lockedState.locked); i++) { await sleep(200); lockedState = await readHeat(); }
+    console.log('Overheat lock:', JSON.stringify(lockedState));
+    if (!lockedState || !lockedState.locked) errors.push({ type: 'heat-check', text: 'Controls did not lock at overheat: ' + JSON.stringify(lockedState) });
+    const fpsWithSmoke = await page.evaluate(() => Math.round(window.__game.loop.actualFps || 0));
+    console.log(`FPS with heat smoke particles on: ${fpsWithSmoke} (alive smoke: ${lockedState ? lockedState.smoke : '?'})`);
+    await page.keyboard.up('KeyW');
+
+    // release W: heat must fall and the lock must end
+    let cooled = null;
+    const prevHeatValue = lockedState ? lockedState.heat : 100;
+    for (let i = 0; i < 80; i++) {
+      await sleep(250);
+      cooled = await readHeat();
+      if (cooled && !cooled.locked && cooled.heat < 60) break;
+    }
+    console.log('After releasing W:', JSON.stringify(cooled));
+    if (!cooled || cooled.locked || cooled.heat >= prevHeatValue) {
+      errors.push({ type: 'heat-check', text: 'Heat did not fall / unlock after releasing W: ' + JSON.stringify(cooled) });
+    }
+
+    // press U: force overheat again and again until the gang catches us
+    let goInfo = null;
+    let uPresses = 0;
+    const catchStart = Date.now();
+    while (Date.now() - catchStart < 30000) {
+      const st = await readHeat();
+      if (st && st.gameOver) { goInfo = st; break; }
+      if (st && st.locked === false && st.heat < 90) { await page.keyboard.press('KeyU'); uPresses++; }
+      await sleep(300);
+    }
+    console.log('Game over after U:', JSON.stringify(goInfo), 'U presses:', uPresses);
+    if (!goInfo || goInfo.cause !== 'CAUGHT') errors.push({ type: 'heat-check', text: 'Expected CAUGHT game over, got: ' + JSON.stringify(goInfo) });
+    if (goInfo && goInfo.causeText !== 'Caught by the gang') errors.push({ type: 'heat-check', text: 'Wrong game over text for CAUGHT: ' + goInfo.causeText });
+
+    // retry: heat and lock must reset
+    await sleep(900);
+    await page.keyboard.press('KeyR');
+    await waitForScene(page, 'LevelIntroScene', 8000);
+    await sleep(900);
+    await page.keyboard.press('Space');
+    await waitForScene(page, 'GameScene', 8000);
+    await sleep(300);
+    const retryHeat = await readHeat();
+    console.log('Heat after retry:', JSON.stringify(retryHeat));
+    if (!retryHeat || retryHeat.heat !== 0 || retryHeat.locked) errors.push({ type: 'heat-check', text: 'Heat/lock not reset on retry: ' + JSON.stringify(retryHeat) });
+    if (retryHeat && retryHeat.level !== 1) errors.push({ type: 'heat-check', text: 'Retry did not restart level 1: ' + JSON.stringify(retryHeat) });
+
     const realErrors = errors.filter((e) => !isNoise(e.text));
     const realWarnings = warnings.filter((w) => !isNoise(w.text));
     const realFailed = failedRequests.filter((f) => !isNoise(f.url + ' ' + f.error));
@@ -235,7 +380,7 @@ async function main() {
       errors: realErrors,
       warnings: realWarnings,
       failedRequests: realFailed,
-      checks: { initialCheck, playCheck, resizeCheck },
+      checks: { initialCheck, playCheck, resizeCheck, hudChecks, heat15, lockedState, cooled, goInfo, retryHeat }
     }, null, 2));
 
     if (realErrors.length || realWarnings.length || realFailed.length) {

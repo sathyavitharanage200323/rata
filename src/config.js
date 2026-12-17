@@ -4,11 +4,11 @@ export const GAME_HEIGHT = 1280;
 export const LANES_X = [160, 300, 440, 580];
 
 export const LEVELS = {
-  1: { speed: 200, spawnRate: 1800, lengthSec: 65, chaseDuration: 5000, oncomingShare: 0.2, maxBlocked: 2, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van'], theme: 'city' },
-  2: { speed: 240, spawnRate: 1600, lengthSec: 80, chaseDuration: 4500, oncomingShare: 0.25, maxBlocked: 2, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus'], theme: 'market' },
-  3: { speed: 280, spawnRate: 1400, lengthSec: 100, chaseDuration: 4000, oncomingShare: 0.3, maxBlocked: 3, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus', 'v_motorcycle_backpack_rider', 'v_cargo_tricycle', 'v_green_food_tricycle'], theme: 'school' },
-  4: { speed: 320, spawnRate: 1200, lengthSec: 120, chaseDuration: 3500, oncomingShare: 0.35, maxBlocked: 3, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_motorcycle_backpack_rider', 'v_goods_truck', 'v_covered_truck', 'v_white_delivery_van', 'v_cargo_tricycle', 'v_green_food_tricycle', 'v_umbrella_fruit_cart'], theme: 'flowers' },
-  5: { speed: 360, spawnRate: 1000, lengthSec: 140, chaseDuration: 3000, oncomingShare: 0.4, maxBlocked: 3, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_motorcycle_backpack_rider', 'v_goods_truck', 'v_covered_truck', 'v_white_delivery_van', 'v_cargo_tricycle', 'v_green_food_tricycle', 'v_umbrella_fruit_cart', 'v_bicycle_goods_cart', 'v_hand_goods_cart', 'v_bullock_cart'], theme: 'dusk' }
+  1: { speed: 200, spawnRate: 1800, lengthSec: 65, chaseDuration: 5000, oncomingShare: 0.2, maxBlocked: 2, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van'], theme: 'city', heatMul: 0.8 },
+  2: { speed: 240, spawnRate: 1600, lengthSec: 80, chaseDuration: 4500, oncomingShare: 0.25, maxBlocked: 2, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus'], theme: 'market', heatMul: 0.9 },
+  3: { speed: 280, spawnRate: 1400, lengthSec: 100, chaseDuration: 4000, oncomingShare: 0.3, maxBlocked: 3, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus', 'v_motorcycle_backpack_rider', 'v_cargo_tricycle', 'v_green_food_tricycle'], theme: 'school', heatMul: 1.0 },
+  4: { speed: 320, spawnRate: 1200, lengthSec: 120, chaseDuration: 3500, oncomingShare: 0.35, maxBlocked: 3, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_white_delivery_van', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_motorcycle_backpack_rider', 'v_goods_truck', 'v_covered_truck', 'v_white_delivery_van', 'v_cargo_tricycle', 'v_green_food_tricycle', 'v_umbrella_fruit_cart'], theme: 'flowers', heatMul: 1.15 },
+  5: { speed: 360, spawnRate: 1000, lengthSec: 140, chaseDuration: 3000, oncomingShare: 0.4, maxBlocked: 3, variety: ['v_player_tuktuk', 'v_red_tuktuk', 'v_blue_tuktuk', 'v_yellow_tuktuk', 'v_white_car', 'v_silver_car', 'v_red_car', 'v_yellow_hatchback', 'v_blue_hatchback', 'v_black_suv', 'v_yellow_delivery_van', 'v_kandy_bus', 'v_colombo_bus', 'v_white_bus', 'v_motorcycle_red_rider', 'v_motorcycle_white_rider', 'v_motorcycle_backpack_rider', 'v_goods_truck', 'v_covered_truck', 'v_white_delivery_van', 'v_cargo_tricycle', 'v_green_food_tricycle', 'v_umbrella_fruit_cart', 'v_bicycle_goods_cart', 'v_hand_goods_cart', 'v_bullock_cart'], theme: 'dusk', heatMul: 1.3 }
 };
 
 export const HERO_SCALE_TO_LANE = 0.8;
@@ -148,4 +148,121 @@ export const OLD_BOOST = {
   multiplier: 2.0,
   // Duration in seconds
   duration: 5
+};
+
+// Engine heat (overheat) system - Step 20. Every heat number lives here.
+// Rates are per second. They are multiplied by LEVELS[level].heatMul.
+export const HEAT = {
+  max: 100,
+  start: 0,
+  // --- cooling (per second) ---
+  coolCruise: 10,     // at or below cruiseSpeed
+  coolIdle: 16,       // at or below idleSpeed
+  coolBrake: 14,      // while the brake is held
+  // --- heating (per second) ---
+  heatAboveCruise: 8, // at topSpeed; scales linearly with how far above cruise
+  heatNitro: 22,      // extra while nitro is active
+  // --- instant deltas ---
+  nearMissCool: 6,    // per vehicle passed very close without a hit
+  escapedCool: 15,    // when the chase ends in ESCAPED
+  nearMissLaneFrac: 1.2, // max |dx| in lane widths for a pass to count as a near miss
+  // --- stage thresholds ---
+  warmThreshold: 60,
+  hotThreshold: 85,
+  unlockBelow: 55,
+  // --- overheat lock ---
+  minLockSec: 3,
+  recoverGraceSec: 1.5,
+  // --- start-of-level protection ---
+  startCapSec: 5,
+  startCapHeat: 80,
+  // --- teaching hint (one per save) ---
+  hintThreshold: 60,
+  hintStorageKey: 'rata_hint_heat',
+  hintText: 'Easing off cools the engine',
+  // --- status text ---
+  hotText: 'ENGINE HOT!',
+  overheatedText: 'OVERHEATED!',
+  cooledText: 'ENGINE COOLED',
+  lockedText: 'LOCKED',
+  hotTextMs: 1200,
+  cooledTextMs: 1600,
+  hintTextMs: 2600,
+  // --- HOT effects ---
+  hotShakeMs: 120,
+  hotShakeIntervalMs: 350,
+  hotShakeIntensity: 0.0008, // ~1px at most on a 1280px wide window
+  hotTextPulseHz: 3,
+  // --- smoke / steam particles (generated texture, within DUST_MAX_PARTICLES) ---
+  smokeMaxParticles: 16,
+  smokeFrequencyWarm: 260,
+  smokeFrequencyHot: 130,
+  smokeFrequencyOverheated: 70,
+  smokeLifespanMs: 700,
+  smokeScaleStart: 0.35,
+  smokeScaleEnd: 0.9,
+  smokeSpeedMin: 6,
+  smokeSpeedMax: 22,
+  smokeAlphaStart: 0.32,
+  smokeAlphaEnd: 0,
+  smokeTintWarm: 0xcccccc,
+  smokeTintOverheated: 0xff4444,
+  smokeTextureSize: 24,
+  // --- engine sputter placeholder (WebAudio, no new asset) ---
+  sputterIntervalMs: 220,
+  sputterGain: 0.02,
+  sputterDurationSec: 0.09,
+  sputterFreqMin: 38,
+  sputterFreqMax: 64,
+  // --- gauge colors (heat 0-100 -> color blend) ---
+  gaugeStops: [
+    { at: 0, color: 0x44cc44 },
+    { at: 45, color: 0xc8dd22 },
+    { at: 60, color: 0xffcc00 },
+    { at: 85, color: 0xff8800 },
+    { at: 100, color: 0xff2222 }
+  ]
+};
+
+// HUD geometry (Step 20): the HUD is anchored to the play area from layout.js.
+// All sizes are in "design units" for a play area at least HUD.baseWidth wide;
+// below that the whole HUD scales down proportionally.
+export const HUD = {
+  baseWidth: 360,
+  pad: 10,
+  // top
+  progressY: 4,
+  progressH: 4,
+  countdownY: 10,
+  countdownH: 5,
+  topRowY: 18,
+  pauseSize: 28,
+  pauseIconBarW: 3,
+  pauseIconBarH: 10,
+  pauseIconGap: 3,
+  scoreFontSize: 18,
+  scoreTopGap: 2,
+  // left column
+  gaugeWidth: 110,
+  barH: 8,
+  labelFontSize: 11,
+  heatFontSize: 10,
+  speedoRadius: 34,
+  speedoLine: 7,
+  speedoFontSize: 13,
+  stackGap: 8,
+  // right column
+  nitroWidth: 150,
+  nitroH: 10,
+  nitroFontSize: 12,
+  btnW: 56,
+  btnH: 22,
+  btnGap: 6,
+  btnFontSize: 11,
+  btnRadius: 5,
+  // centered status texts
+  statusFontSize: 22,
+  overheatFontSize: 26,
+  hintFontSize: 14,
+  hintTopOffset: 64
 };

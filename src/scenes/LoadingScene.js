@@ -172,7 +172,7 @@ export default class LoadingScene extends Phaser.Scene {
     this._tuktukTexKey = this._createTuktukTexture();
     this._tuktuk = this.add.image(this._barX, this._barY + this._barH / 2 + 8, this._tuktukTexKey).setOrigin(0.5).setDepth(4);
 
-    const tips = ["Swipe to change lanes", "Hold boost to speed up", "Hit a vehicle's side and the gang chases you"];
+    const tips = ["Swipe to change lanes", "Hold W to go fast, but a hot engine stalls. Stay between the safe speeds.", "Hit a vehicle's side and the gang chases you"];
     this._tipIndex = 0;
     this._tipText = this.add.text(w / 2, h - 36, tips[0], { fontSize: "14px", color: "#cccccc" }).setOrigin(0.5).setDepth(4);
     this._tipTimer = this.time.addEvent({ delay: 2200, loop: true, callback: () => {

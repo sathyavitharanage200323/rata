@@ -39,7 +39,7 @@ export default class GameOverScene extends Phaser.Scene {
       try { localStorage.setItem('rata_best', String(this.finalScore)); } catch (e) { /* ignore */ }
       best = this.finalScore;
     }
-    const causeText = this.cause === 'SECOND_SIDE_HIT' ? 'Caught by the gang' : 'Head-on crash';
+    const causeText = (this.cause === 'SECOND_SIDE_HIT' || this.cause === 'CAUGHT') ? 'Caught by the gang' : 'Head-on crash';
 
     const panelYBase = 0.62;
     this._goScoreTxt = this.add.text(this.scale.width / 2, this.scale.height * panelYBase, `Score: ${this.finalScore}`, {
