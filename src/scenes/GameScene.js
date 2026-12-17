@@ -282,6 +282,7 @@ export default class GameScene extends Phaser.Scene {
 
     // Engine loop follows the displayed speed (rate + volume).
     this._startEngineSound();
+    this._startGameMusic();
 
     // Multi-touch: swipe on left half for lane change, hold on right half for GAS
     this.input.on('pointerdown', (p) => {
@@ -304,7 +305,7 @@ export default class GameScene extends Phaser.Scene {
     this._inputIgnoredUntil = this.time.now + 1500; // 1.5s get-ready delay
     this.scale.on('resize', this._onResize, this);
     this.time.delayedCall(SPAWN_START_DELAY_MS, () => { this._spawnTimer = this.time.addEvent({ delay: this._currentSpawnInterval, loop: true, callback: () => { if (!this._spawnPaused && !this._frozen && !this._levelComplete && !this._paused) this.spawnTrafficRow(); } }); });
-    this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._stopEngineSound(); this._cleanupAll(); });
+    this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._stopEngineSound(); this._stopGameMusic(); this._cleanupAll(); });
     this.events.once('destroy', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
   }
 
@@ -763,7 +764,8 @@ export default class GameScene extends Phaser.Scene {
     try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
     this._stopNitroSound();
     this._stopEngineSound();
-    this._playSfx('crash');
+    this._stopGameMusic();
+    this._playSfx('whencrash');
     this.gangGroup.forEach((g) => g.setVisible(false));
     if (this.dustEmitter) this.dustEmitter.stop();
     this.tweens.add({ targets: this.hero, angle: CRASH_SPIN_DEG, x: this.hero.x + 10, duration: CRASH_SPIN_MS, ease: 'Quad.easeOut' });
@@ -776,6 +778,7 @@ export default class GameScene extends Phaser.Scene {
     this._levelComplete = true; this._frozen = true;
     if (this._spawnTimer) this._spawnTimer.paused = true;
     this._stopEngineSound();
+    this._stopGameMusic();
     this._onHeatRunEnd();
     // persist progression so Continue / the level select unlock the next level
     try {
@@ -1337,6 +1340,7 @@ export default class GameScene extends Phaser.Scene {
             this._triggerGameOver('HEAD_ON');
           } else {
             try { vibrate(40); } catch (e) {}
+            this._playSfx('side', { volume: 0.7 });
             this._sideCount++;
             const st = this.chaseSM.getState();
             if (st === CHASE_STATES.NORMAL && this.chaseSM.getGraceLeft() <= 0) this._startChase();
@@ -1537,10 +1541,12 @@ export default class GameScene extends Phaser.Scene {
       this._swipeStart = null;
       this._stopNitroSound();
       this._stopEngineSound();
+      this._pauseGameMusic(true);
       this._showPauseOverlay();
     } else {
       this._hidePauseOverlay();
       this._startEngineSound();
+      this._pauseGameMusic(false);
     }
   }
 
@@ -1638,5 +1644,33 @@ export default class GameScene extends Phaser.Scene {
       if (this._engineSound) { this._engineSound.stop(); this._engineSound.destroy(); }
     } catch (e) {}
     this._engineSound = null;
+  }
+
+  // Background music: plays while the level is running, pauses with the pause menu,
+  // and stops on game over / level complete / scene exit.
+  _startGameMusic() {
+    try {
+      if (!this.sound || !this.cache.audio.exists('music_main')) return;
+      const existing = /** @type {any} */ (this.sound.get('music_main'));
+      if (existing) {
+        existing.setVolume(0.3);
+        if (!existing.isPlaying) existing.play();
+        return;
+      }
+      this.sound.play('music_main', { loop: true, volume: 0.3 });
+    } catch (e) {}
+  }
+
+  _pauseGameMusic(paused) {
+    try {
+      const m = this.sound ? this.sound.get('music_main') : null;
+      if (!m) return;
+      if (paused) m.pause();
+      else if (!m.isPlaying) m.resume();
+    } catch (e) {}
+  }
+
+  _stopGameMusic() {
+    try { if (this.sound) this.sound.stopByKey('music_main'); } catch (e) {}
   }
 }

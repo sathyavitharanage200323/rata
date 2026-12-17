@@ -173,7 +173,7 @@ async function main() {
     // Audio: every sound key must be a real loaded file (not a generated placeholder)
     const audioCheck = await page.evaluate(() => {
       const g = window.__game;
-      const keys = ['engine_loop', 'horn', 'crash', 'gang_siren', 'level_complete', 'escaped', 'ui_click', 'music_main', 'nitro_boost'];
+      const keys = ['engine_loop', 'horn', 'crash', 'gang_siren', 'level_complete', 'escaped', 'ui_click', 'music_main', 'nitro_boost', 'side', 'whencrash'];
       const s = g.scene.getScene('GameScene');
       return {
         missing: keys.filter((k) => !g.cache.audio.exists(k)),
