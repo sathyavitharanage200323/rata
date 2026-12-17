@@ -1,6 +1,7 @@
 interface Window {
   __rataToggleFullscreen?: () => void;
   __game?: any;
+  __comic?: any;
 }
 
 interface HTMLElement {

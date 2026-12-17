@@ -100,10 +100,19 @@ async function main() {
 
     await page.goto(`${BASE_URL}/?debug=1`, { waitUntil: 'domcontentloaded' });
 
-    // LoadingScene -> MainMenuScene
+    // LoadingScene -> comic cover -> MainMenuScene
     await waitForScene(page, 'LoadingScene', 15000).catch(() => {});
-    await waitForScene(page, 'MainMenuScene', 20000);
-    console.log('✓ LoadingScene -> MainMenuScene');
+    // Comic cover (Step 22): the PLAY bubble appears when loading finishes.
+    const coverReady = await page.waitForFunction(
+      () => !!(window.__comic && window.__comic.uiState && window.__comic.uiState.coverReady),
+      null, { timeout: 25000 }
+    ).then(() => true).catch(() => false);
+    if (!coverReady) errors.push({ type: 'comic-check', text: 'Comic cover never became ready (PLAY)' });
+    await sleep(300);
+    await page.screenshot({ path: path.join(OUT_DIR, 'comic_cover.png') });
+    await page.keyboard.press('Enter');
+    await waitForScene(page, 'MainMenuScene', 15000);
+    console.log('✓ LoadingScene -> comic cover -> MainMenuScene');
     await sleep(400);
 
     // Main menu: Enter activates focused Play button

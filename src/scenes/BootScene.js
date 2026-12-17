@@ -1,5 +1,6 @@
 import { AUDIO_KEYS } from "../config.js";
 import { probeAudioAssets, setupAudioPlaceholders } from "../audioAssets.js";
+import { loadComicFonts } from "../ui/comic/comicDraw.js";
 
 export default class BootScene extends Phaser.Scene {
   constructor() {
@@ -22,6 +23,10 @@ export default class BootScene extends Phaser.Scene {
       .catch(() => {
         this.registry.set("audioAssets", {});
       })
-      .finally(() => this.scene.start("LoadingScene"));
+      .finally(async () => {
+        // Load the comic display font + Sinhala font before any title text is created.
+        await loadComicFonts();
+        this.scene.start("LoadingScene");
+      });
   }
 }

@@ -1,5 +1,5 @@
 // Persistent UI/audio settings.
-// Keys: rata_music ('1'/'0'), rata_sfx ('1'/'0'), rata_vibration ('1'/'0'), rata_lang ('en'/'si').
+// Keys: rata_music ('1'/'0'), rata_sfx ('1'/'0'), rata_vibration ('1'/'0'), rata_reduce_motion ('1'/'0'), rata_lang ('en'/'si').
 // Migration: the old single 'rata_muted' value is applied once (true -> both off).
 
 function read(key, fallback) {
@@ -27,6 +27,7 @@ export function loadSettings() {
     music: read('rata_music', '1') !== '0',
     sfx: read('rata_sfx', '1') !== '0',
     vibration: read('rata_vibration', '1') !== '0',
+    reduceMotion: read('rata_reduce_motion', '0') === '1',
     lang: read('rata_lang', 'en') === 'si' ? 'si' : 'en'
   };
 }
@@ -35,12 +36,14 @@ export function saveSettings(s) {
   write('rata_music', s.music ? '1' : '0');
   write('rata_sfx', s.sfx ? '1' : '0');
   write('rata_vibration', s.vibration ? '1' : '0');
+  write('rata_reduce_motion', s.reduceMotion ? '1' : '0');
   write('rata_lang', s.lang === 'si' ? 'si' : 'en');
 }
 
 export function setMusic(on) { const s = loadSettings(); s.music = !!on; saveSettings(s); return s; }
 export function setSfx(on) { const s = loadSettings(); s.sfx = !!on; saveSettings(s); return s; }
 export function setVibration(on) { const s = loadSettings(); s.vibration = !!on; saveSettings(s); return s; }
+export function setReduceMotion(on) { const s = loadSettings(); s.reduceMotion = !!on; saveSettings(s); return s; }
 export function setLang(lang) { const s = loadSettings(); s.lang = lang === 'si' ? 'si' : 'en'; saveSettings(s); return s; }
 
 // M key: toggles both together (off if either is on, otherwise on).

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from './config.js';
 import BootScene from './scenes/BootScene.js';
+import ComicScene from './scenes/ComicScene.js';
 import LoadingScene from './scenes/LoadingScene.js';
 import MainMenuScene from './scenes/MainMenuScene.js';
 import StoryScene from './scenes/StoryScene.js';
@@ -20,7 +21,7 @@ const config = {
     autoCenter: Phaser.Scale.NO_CENTER,
     expandParent: false
   },
-  scene: [BootScene, LoadingScene, MainMenuScene, StoryScene, LevelIntroScene, GameScene, GameOverScene, EndingScene]
+  scene: [BootScene, ComicScene, LoadingScene, MainMenuScene, StoryScene, LevelIntroScene, GameScene, GameOverScene, EndingScene]
 };
 
 const game = new Phaser.Game(config);
