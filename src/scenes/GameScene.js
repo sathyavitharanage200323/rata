@@ -7,13 +7,15 @@
   CRASH_WHITE_MS, CRASH_TOTAL_WAIT_MS, CRASH_FADE_MS,
   ANIMATION_QUALITY, HERO_BOUNCE_AMP, HERO_BOUNCE_BASE_HZ, DUST_MAX_PARTICLES
 } from '../config.js';
-import { loadSettings, saveSettings, toggleMusicAndSfx, vibrate } from '../uiSettings.js';
+import { loadSettings, toggleMusicAndSfx, vibrate } from '../uiSettings.js';
 import * as Speed from '../speed.js';
 import { uiIconKey } from '../uiIcons.js';
 import { makeCanvasTexture } from '../utils.js';
 import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
+
+const FONT_UI = "'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 
 export default class GameScene extends Phaser.Scene {
   constructor() {
@@ -25,6 +27,12 @@ export default class GameScene extends Phaser.Scene {
     this.cfg = LEVELS[this.level] || LEVELS[1];
     this.baseSpeed = this.cfg.speed;
     this.scrollSpeed = this.baseSpeed;
+    // Spawn state
+    this._spawnPaused = false;
+    this._totalSpawned = 0;
+    this._currentSpawnInterval = this.cfg.spawnRate;
+    this._lastRowBlockedCount = 0;
+    this._hitCooldownUntil = 0;
     // Speed model state (from src/speed.js)
     const profile = Speed.SPEED_MODEL[this.level] || Speed.SPEED_MODEL[1];
     this.idleSpeed = profile.idleSpeed;
@@ -32,20 +40,20 @@ export default class GameScene extends Phaser.Scene {
     this.topSpeed = profile.topSpeed;
     this.nitroTopSpeed = profile.nitroTopSpeed;
     this.safeSpeed = Speed.SAFE_SPEED[this.level] || Speed.SAFE_SPEED[1];
-    // Acceleration state
     this._currentSpeedKmh = this.cruiseSpeed;
     this._targetSpeedKmh = this.cruiseSpeed;
     this._accelerating = false;
     this._braking = false;
     this._nitroActive = false;
     this._nitroLevel = Speed.NITRO.startLevel;
+    this._nitroWhooshKey = Speed.getNitroWhooshKey();
+    this._nitroSoundPlaying = false;
     this._gasStartTime = 0;
     this._inputIgnoredUntil = 0;
     // Gang gap state
     this._gangGap = Speed.GANG_GAP.start;
     this._gangGapDirection = 0;
     this._gangGapStartTime = 0;
-    this._nitroWhooshKey = Speed.getNitroWhooshKey();
     this._seenVehicles = new Set();
     this._lastHitType = 'none';
     this._headOnCount = 0;
@@ -67,17 +75,37 @@ export default class GameScene extends Phaser.Scene {
   }
 
   _createShadowTexture() {
-    // Create a soft shadow texture for the hero (ellipse shadow)
-    // Layout is already computed in create() before this is called via this.L
-    makeCanvasTexture(this, 'shadow_soft', 80, 80, (ctx) => {
-      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    // Soft ellipse shadow, 80x40, ~35% opacity (code-generated; no image file).
+    makeCanvasTexture(this, 'shadow_soft', 80, 40, (ctx) => {
+      ctx.save();
+      ctx.scale(1, 0.5);
+      const grad = ctx.createRadialGradient(40, 40, 0, 40, 40, 40);
+      grad.addColorStop(0, 'rgba(0,0,0,0.35)');
+      grad.addColorStop(0.65, 'rgba(0,0,0,0.22)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.ellipse(40, 40, 40, 20, 0, 0, Math.PI * 2);
+      ctx.arc(40, 40, 40, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    });
+  }
+
+  _createDustTexture() {
+    // Small soft circle, 16x16.
+    makeCanvasTexture(this, 'dust_tex', 16, 16, (ctx) => {
+      const grad = ctx.createRadialGradient(8, 8, 0, 8, 8, 8);
+      grad.addColorStop(0, 'rgba(221,221,204,0.8)');
+      grad.addColorStop(0.6, 'rgba(221,221,204,0.4)');
+      grad.addColorStop(1, 'rgba(221,221,204,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 16, 16);
     });
   }
 
   create() {
+    // Scene instances are reused on restart: clear refs to objects destroyed on the previous shutdown
+    // before anything in create() touches them (this.road in particular).
     this.road = null; this.grassLeft = null; this.grassRight = null;
     this.laneGraphics = null; this.hero = null; this.heroShadow = null;
     this.trafficGroup = null; this.propGroup = null; this.gangGroup = null;
@@ -88,6 +116,10 @@ export default class GameScene extends Phaser.Scene {
     this.levelCompleteText = null; this.scoreText = null; this.debugText = null;
     this._gradeOverlay = null; this._vignetteGfx = null; this._streakGfx = null;
     this._roadRefreshTimer = null;
+    this._speedoGfx = null; this._speedoNum = null;
+    this._nitroBg = null; this._nitroFill = null; this._nitroText = null;
+    this._gapBarBg = null; this._gapBarFill = null; this._gapLabel = null; this._gapIcon = null;
+    this._pauseOverlay = null; this._levelCompleteTimer = null;
 
     this.cameras.main.setBackgroundColor('#6b8f4e');
     this.L = getGameplayLayout(this.scale.width, this.scale.height);
@@ -98,6 +130,7 @@ export default class GameScene extends Phaser.Scene {
     this._swipeStart = null;
 
     const L = this.L;
+    // road covers play area; grass fills sides
     const roadKey = this.createRoadTexture();
     this.road = this.add.tileSprite(L.playRect.left, 0, L.playRect.width, this.scale.height, roadKey).setOrigin(0, 0).setDepth(0);
     this.grassLeft = this.add.tileSprite(0, 0, L.playRect.left, this.scale.height, 'grass_texture').setOrigin(0, 0).setDepth(0);
@@ -123,7 +156,7 @@ export default class GameScene extends Phaser.Scene {
       this.dustEmitter.setDepth(4); this.dustEmitter.stop();
     } else { this.dustEmitter = null; }
 
-    this.trafficGroup = this.add.group();
+    /** @type {any} */ this.trafficGroup = this.add.group();
     this._initTrafficPool(); this._initGang(); this._initProps();
 
     this.hitboxGfx = this.add.graphics().setDepth(200);
@@ -176,41 +209,36 @@ export default class GameScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-SIX', () => this._endChaseEarly());
     this.input.keyboard.on('keydown-E', () => this.scene.start('EndingScene', { finalScore: 12345 }));
     this.input.keyboard.on('keydown-M', () => this._toggleMute());
-    // New: GAS (accelerate) and NITRO keys
-    this.input.keyboard.on('keydown-W', () => { if (this._inputIgnoredUntil > this.game.time.now) return; this._accelerating = true; });
-    this.input.keyboard.on('keydown-UP', () => { if (this._inputIgnoredUntil > this.game.time.now) return; this._accelerating = true; });
-    this.input.keyboard.on('keydown-SHIFT', () => { if (this._inputIgnoredUntil > this.game.time.now) return; this._nitroActive = true; });
+    this.input.keyboard.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
+    // GAS (accelerate) / NITRO / brake keys
+    this.input.keyboard.on('keydown-W', () => { if (this.time.now < this._inputIgnoredUntil) return; this._accelerating = true; });
+    this.input.keyboard.on('keydown-UP', () => { if (this.time.now < this._inputIgnoredUntil) return; this._accelerating = true; });
+    this.input.keyboard.on('keydown-SHIFT', () => { if (this.time.now < this._inputIgnoredUntil) return; this._nitroActive = true; });
     this.input.keyboard.on('keydown-S', () => { this._braking = true; });
     this.input.keyboard.on('keyup-W', () => this._accelerating = false);
     this.input.keyboard.on('keyup-UP', () => this._accelerating = false);
     this.input.keyboard.on('keyup-SHIFT', () => this._nitroActive = false);
     this.input.keyboard.on('keyup-S', () => this._braking = false);
-    // Multi-touch: left-half swipe for lane change, right-half triggers GAS hold on pointerup
-    this.input.on('pointerdown', (p) => { this._swipeStart = { x: p.x, y: p.y };
+
+    // Multi-touch: swipe on left half for lane change, hold on right half for GAS
+    this.input.on('pointerdown', (p) => {
+      this._swipeStart = { x: p.x, y: p.y };
       if (p.x > this.scale.width / 2) { this._accelerating = true; }
     });
     this.input.on('pointerup', (p) => {
+      if (p.x > this.scale.width / 2) { this._accelerating = false; }
       if (!this._swipeStart) return;
       const dx = p.x - this._swipeStart.x;
-      if (Math.abs(dx) >= SWIPE_MIN_PX) {
-        if (p.x < this.scale.width / 2) {
-          this._queueLane(dx > 0 ? 1 : -1);
-        }
-        // Right half: GAS is held via pointerdown, no extra action needed
+      if (Math.abs(dx) >= SWIPE_MIN_PX && p.x < this.scale.width / 2) {
+        this._queueLane(dx > 0 ? 1 : -1);
       }
       this._swipeStart = null;
-    });
-    this.input.on('pointermove', (p) => {
-      // Track right-side pointer for multi-touch GAS
-      if (p.x > this.scale.width / 2 && this._accelerating === false) {
-        // could trigger on pointerup, handled there
-      }
     });
 
     // Initialize HUD: speedometer, nitro bar, gang gap indicator
     this._initSpeedHUD();
 
-    this._inputIgnoredUntil = this.game.time.now + 1500; // 1.5s get-ready delay
+    this._inputIgnoredUntil = this.time.now + 1500; // 1.5s get-ready delay
     this.scale.on('resize', this._onResize, this);
     this.time.delayedCall(SPAWN_START_DELAY_MS, () => { this._spawnTimer = this.time.addEvent({ delay: this._currentSpawnInterval, loop: true, callback: () => { if (!this._spawnPaused && !this._frozen && !this._levelComplete) this.spawnTrafficRow(); } }); });
     this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
@@ -218,96 +246,457 @@ export default class GameScene extends Phaser.Scene {
   }
 
   _initSpeedHUD() {
-    const w = this.scale.width;
-    const h = this.scale.height;
-
-    // Speedometer: bottom left, 130px wide semi-circle gauge
-    const speedoX = 30;
-    const speedoY = h - 30;
-    const speedoW = 130;
-    const speedoH = 100;
     this._speedoGfx = this.add.graphics().setDepth(200);
-    this._speedoBg = this.add.image(speedoX + speedoW / 2, speedoY + speedoH / 2, 'ui_speed_boost')
-      .setOrigin(0.5, 0.5).setVisible(false);
-    this._speedoNum = this.add.text(speedoX + speedoW / 2, speedoY + speedoH + 30, '-- km/h', {
-      fontFamily: "'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif",
-      fontSize: '18px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
-    }).setOrigin(0.5).setVisible(false);
+    this._speedoNum = this.add.text(0, 0, '-- km/h', {
+      fontFamily: FONT_UI, fontSize: '14px', color: '#ffffff', stroke: '#000000', strokeThickness: 3
+    }).setOrigin(0.5).setDepth(202);
 
-    // Nitro bar: bottom right
-    const nitroBarX = w - 200;
-    const nitroBarY = h - 30;
-    const nitroBarW = 150;
-    const nitroBarH = 20;
     this._nitroBg = this.add.graphics().setDepth(200);
     this._nitroFill = this.add.graphics().setDepth(201);
-    this._nitroText = this.add.text(nitroBarX + nitroBarW / 2, nitroBarY, 'Nitro: 50%', {
-      fontFamily: "'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif",
-      fontSize: '16px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
-    }).setOrigin(0.5).setVisible(false);
+    this._nitroText = this.add.text(0, 0, 'NITRO 50%', {
+      fontFamily: FONT_UI, fontSize: '13px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
+    }).setOrigin(0.5, 1).setDepth(202);
 
-    // Gang gap indicator: thin bar inside play area
-    const gapBarY = h - 80;
-    const gapBarX = 30;
-    const gapBarW = w - 80;
-    const gapBarH = 8;
     this._gapBarBg = this.add.graphics().setDepth(200);
     this._gapBarFill = this.add.graphics().setDepth(201);
-    this._gapIcon = this.add.image(gapBarX + 10, gapBarY + gapBarH / 2, 'gang_left')
-      .setOrigin(0, 0.5).setVisible(false);
+    this._gapLabel = this.add.text(0, 0, 'GANG GAP', {
+      fontFamily: FONT_UI, fontSize: '11px', color: '#ffffff', stroke: '#000000', strokeThickness: 2
+    }).setOrigin(0, 1).setDepth(202);
+
+    makeCanvasTexture(this, 'gang_marker', 18, 18, (ctx) => {
+      ctx.fillStyle = '#ff2222';
+      ctx.beginPath(); ctx.arc(9, 9, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', 9, 9.5);
+    });
+    this._gapIcon = this.add.image(0, 0, 'gang_marker').setOrigin(0, 0.5).setDepth(203).setVisible(false);
   }
 
   _updateSpeedHUD() {
-    // Update speedometer display
-    const speed = this._currentSpeedKmh;
-    const speedX = 30 + 65; // center x
-    const speedY = this.scale.height - 30 + 100 + 30; // below speedo graphic
-    // Update digital number
-    const color = speed < this.cruiseSpeed ? '#44ff44' : (speed < this.topSpeed ? '#ffd700' : '#ff0000');
-    this._speedoNum.setText(`${speed.toFixed(1)} km/h`);
-    this._speedoNum.setColor(color);
+    const w = this.scale.width;
+    const h = this.scale.height;
 
-    // Nitro bar update
+    // --- Speedometer gauge (bottom-left) ---
+    const speed = this._currentSpeedKmh;
+    const sx = 65;
+    const sy = h - 178;
+    const sr = 40;
+    const startA = Math.PI * 0.75;
+    const endA = Math.PI * 2.25;
+    const maxSpeed = Math.max(1, this.nitroTopSpeed);
+    const pct = Math.max(0, Math.min(1, speed / maxSpeed));
+    const speedColor = speed < this.safeSpeed ? 0xff4444 : (speed < this.topSpeed ? 0xffd700 : 0xff8800);
+    this._speedoGfx.clear();
+    this._speedoGfx.lineStyle(8, 0x222222, 0.85);
+    this._speedoGfx.beginPath();
+    this._speedoGfx.arc(sx, sy, sr, startA, endA, false);
+    this._speedoGfx.strokePath();
+    this._speedoGfx.lineStyle(8, speedColor, 1);
+    this._speedoGfx.beginPath();
+    this._speedoGfx.arc(sx, sy, sr, startA, startA + (endA - startA) * pct, false);
+    this._speedoGfx.strokePath();
+    this._speedoNum.setPosition(sx, sy + 6).setText(`${speed.toFixed(0)} km/h`);
+    this._speedoNum.setColor(speed < this.safeSpeed ? '#ff6666' : (speed < this.topSpeed ? '#ffd700' : '#ff8800'));
+
+    // --- Nitro bar (bottom-right) ---
     const nitroPct = Math.max(0, Math.min(100, this._nitroLevel));
-    this._nitroFill.clear();
+    const nx = w - 190;
+    const ny = h - 44;
+    const nw = 160;
+    const nh = 16;
     this._nitroBg.clear();
     this._nitroBg.fillStyle(0x333333, 0.9);
-    this._nitroBg.fillRect( this.scale.width - 200, this.scale.height - 30, 150, 20);
-    this._nitroFill.fillStyle(nitroPct > 50 ? '#ffd700' : '#44ff44');
-    this._nitroFill.fillRect(this.scale.width - 200, this.scale.height - 30, 150 * nitroPct / 100, 20);
-    this._nitroText.setText(`Nitro: ${nitroPct.toFixed(0)}%`);
+    this._nitroBg.fillRect(nx, ny, nw, nh);
+    this._nitroFill.clear();
+    this._nitroFill.fillStyle(this._nitroActive ? 0xffd700 : 0x44dd44, 1);
+    this._nitroFill.fillRect(nx, ny, nw * nitroPct / 100, nh);
+    this._nitroText.setPosition(nx + nw / 2, ny - 4).setText(`NITRO ${nitroPct.toFixed(0)}%`);
 
-    // Gang gap indicator update
-    const gapPct = this._gangGap / Speed.GANG_GAP.start * 100;
+    // --- Gang gap bar (above bottom HUD) ---
+    const gx = 30;
+    const gw = Math.max(40, w - 60);
+    const gy = h - 92;
+    const gh = 10;
+    const gapPct = Math.max(0, Math.min(1, this._gangGap / Speed.GANG_GAP.start));
+    const gapColor = this._gangGapDirection < 0 ? 0xff2222 : (this._gangGapDirection > 0 ? 0x44dd44 : 0xffff00);
     this._gapBarBg.clear();
-    this._gapBarFill.clear();
     this._gapBarBg.fillStyle(0x333333, 0.9);
-    this._gapBarBg.fillRect(30, this.scale.height - 80, this.scale.width - 60, 8);
-    if (this._gangGapDirection < 0) {
-      this._gapFill.fillStyle('#ff0000', 0.8);
-    } else if (this._gangGapDirection > 0) {
-      this._gapFill.fillStyle('#44ff44', 0.8);
-    } else {
-      this._gapBarFill.fillStyle('#ffff00', 0.8);
-    }
-    this._gapBarFill.fillRect(30, this.scale.height - 80, (this.scale.width - 60) * this._gangGap / Speed.GANG_GAP.start, 8);
-    // Show gang icon when gap below threshold
-    this._gapIcon.setVisible(this._gangGap < Speed.GANG_GAP.warningThreshold);
-    this._gapIcon.setPosition(30, this.scale.height - 80 + 4);
+    this._gapBarBg.fillRect(gx, gy, gw, gh);
+    this._gapBarFill.clear();
+    this._gapBarFill.fillStyle(gapColor, 0.95);
+    this._gapBarFill.fillRect(gx, gy, gw * gapPct, gh);
+    this._gapLabel.setPosition(gx + 24, gy - 3);
+    this._gapIcon.setPosition(gx + 2, gy + gh / 2);
   }
 
   _updateGangGapIndicator(belowThreshold) {
-    // Show/hide gang icon and pulse when gap < 40
+    if (!this._gapIcon) return;
     this._gapIcon.setVisible(belowThreshold);
     if (belowThreshold) {
-      // Pulse the gang icon
-      const pulse = Math.abs(Math.sin(this.game.time.now * 0.01)) * 0.3 + 0.7;
+      const pulse = Math.abs(Math.sin(this.time.now * 0.01)) * 0.3 + 0.7;
       this._gapIcon.setAlpha(pulse);
-      // Play gang siren if not already playing
-      // (the siren is played when gap stays low; here we just indicate)
     } else {
       this._gapIcon.setAlpha(1);
     }
+  }
+
+  _applyTheme() {
+    const theme = this.cfg.theme || 'city';
+    const tintMap = { city: 0xffffff, market: 0xfff5e6, school: 0xf0fff0, flowers: 0xe8ffe8, dusk: 0x99aacc };
+    this._roadTint = tintMap[theme] || 0xffffff;
+    const gradeMap = { city: 0xfff2cc, market: 0xffd9a6, school: 0xd8f5dc, flowers: 0xe0ffe0, dusk: 0x6b7fa3 };
+    this._gradeColor = gradeMap[theme] || 0xffffff;
+    this._gradeAlpha = theme === 'dusk' ? 0.14 : 0.05;
+  }
+
+  _initProps() {
+    /** @type {any[]} */ this.propGroup = [];
+    const keysByTheme = { city: ['flag_awning', 'sidewalk'], market: ['market_stall', 'flag_awning'], school: ['schoolchildren', 'sidewalk'], flowers: ['flower_strip', 'flag_tree'], dusk: ['flower_strip', 'flag_tree', 'market_stall'] };
+    this._propKeysPool = keysByTheme[this.cfg.theme] || ['flag_tree'];
+    this._lastPropKey = null;
+    const firstKey = this.textures.exists(this._propKeysPool[0]) ? this._propKeysPool[0] : 'shadow_soft';
+    for (let i = 0; i < 6; i++) {
+      const p = /** @type {any} */ (this.add.image(-300, -300, firstKey).setDepth(2).setVisible(false));
+      p.shadow = this.add.image(-300, -300, 'shadow_soft').setDepth(1).setVisible(false).setAlpha(0.22);
+      p._propKey = null;
+      this.propGroup.push(p);
+    }
+    this._propSpawnT = 0;
+    this._propSpawnInterval = 2200;
+  }
+
+  _initGang() {
+    /** @type {any[]} */ this.gangGroup = [];
+    const keys = ['gang_left', 'gang_center', 'gang_right'];
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const laneW = L.lanesX[1] - L.lanesX[0];
+    keys.forEach((k) => {
+      const src = this.textures.exists(k) ? this.textures.get(k).getSourceImage() : null;
+      const g = /** @type {any} */ (this.add.image(-300, this.scale.height + 200, k).setDepth(7).setVisible(false));
+      if (src) g.setScale((laneW * 0.7) / src.width);
+      g._bobPhase = Math.random() * Math.PI * 2; g._wobblePhase = Math.random() * Math.PI * 2;
+      this.gangGroup.push(g);
+    });
+  }
+
+  _forceChase() { if (this.chaseSM.getState() === CHASE_STATES.NORMAL && !this._levelComplete) this._startChase(); }
+  _endChaseEarly() { if (this.chaseSM.getState() === CHASE_STATES.CHASED) this._endChaseSuccess(); }
+
+  _startChase() {
+    this.chaseSM.startChase(this.cfg.chaseDuration);
+    this.chaseText.setText('THE GANG IS CHASING!').setVisible(true);
+    this.time.delayedCall(1500, () => this.chaseText.setVisible(false));
+    this.cameras.main.shake(250, 0.006);
+    try { if (this.sound && this.cache.audio.exists('gang_siren')) { this.sound.stopByKey('gang_siren'); this.sound.play('gang_siren', { loop: true, volume: 0.5 }); } } catch(e) {}
+    this.gangGroup.forEach((g, i) => { g.setVisible(true); g.setPosition(this.hero.x + (i - 1.5) * 55, this.scale.height + 80 + i * 25); });
+  }
+
+  _endChaseSuccess() {
+    this.chaseSM.endChaseToNormal(CHASE_GRACE_MS);
+    this._score += ESCAPE_BONUS; this.scoreText.setText(`Score: ${this._score}`);
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    this._playSfx('escaped');
+    try { vibrate(60); } catch (e) {}
+    this.escapedText.setText(`ESCAPED! +${ESCAPE_BONUS}`).setVisible(true);
+    this.time.delayedCall(1000, () => this.escapedText.setVisible(false));
+  }
+
+  _triggerGameOver(cause) {
+    if (this.chaseSM.getState() === CHASE_STATES.GAME_OVER || this._frozen) return;
+    this._deathCause = cause; this.chaseSM.setGameOver(); this._frozen = true;
+    if (this._spawnTimer) this._spawnTimer.paused = true;
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    this._stopNitroSound();
+    this._playSfx('crash');
+    this.gangGroup.forEach((g) => g.setVisible(false));
+    if (this.dustEmitter) this.dustEmitter.stop();
+    this.tweens.add({ targets: this.hero, angle: CRASH_SPIN_DEG, x: this.hero.x + 10, duration: CRASH_SPIN_MS, ease: 'Quad.easeOut' });
+    this.time.delayedCall(CRASH_SPIN_MS, () => this.cameras.main.flash(CRASH_WHITE_MS, 255, 255, 255));
+    this.time.delayedCall(CRASH_TOTAL_WAIT_MS, () => { this.cameras.main.fade(CRASH_FADE_MS, 0, 0, 0); this.cameras.main.once('camerafadeoutcomplete', () => { this.scene.start('GameOverScene', { level: this.level, finalScore: this._score, cause: this._deathCause }); }); });
+  }
+
+  _onLevelComplete() {
+    if (this._levelComplete) return;
+    this._levelComplete = true; this._frozen = true;
+    if (this._spawnTimer) this._spawnTimer.paused = true;
+    this.chaseSM.setGameOver();
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch (e) {}
+    this._stopNitroSound();
+    this._playSfx('level_complete');
+    this.gangGroup.forEach((g) => g.setVisible(false));
+    if (this.dustEmitter) this.dustEmitter.stop();
+    this._score += LEVEL_COMPLETE_BONUS; this.scoreText.setText('Score: ' + this._score);
+    this.levelCompleteText.setText('LEVEL ' + this.level + ' COMPLETE!\n+' + LEVEL_COMPLETE_BONUS + '\nScore: ' + this._score).setVisible(true);
+    const nextK = uiIconKey('next_mission');
+    if (this.textures.exists(nextK)) {
+      const nx = this.add.image(this.scale.width / 2, this.scale.height / 2 + 120, nextK).setDepth(400).setInteractive({ useHandCursor: true });
+      const s = this.textures.get(nextK).getSourceImage();
+      if (s && s.width && s.height) nx.setScale(Math.min(1, 220 / s.width));
+      nx.on('pointerdown', () => { if (this._levelCompleteTimer) { this._levelCompleteTimer.remove(false); this._levelCompleteTimer = null; } nx.destroy(); this._goNextLevel(); });
+    }
+    this._levelCompleteTimer = this.time.delayedCall(2000, () => { this._goNextLevel(); });
+  }
+
+  _goNextLevel() {
+    if (this.level >= 5) this.scene.start('EndingScene', { finalScore: this._score });
+    else this.scene.start('LevelIntroScene', { level: this.level + 1 });
+  }
+
+  _scheduleRoadTextureRefresh() {
+    if (!this.road || !this.road.scene) return;
+    if (this._roadRefreshTimer) this._roadRefreshTimer.remove(false);
+    this._roadRefreshTimer = this.time.delayedCall(120, () => {
+      this._roadRefreshTimer = null;
+      if (!this.road || !this.road.scene) return;
+      const prevKey = this.road.texture && this.road.texture.key;
+      const key = this.createRoadTexture();
+      if (this.road.texture.key !== key) this.road.setTexture(key);
+      const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+      this.road.setPosition(L.playRect.left, 0);
+      this.road.setSize(L.playRect.width, this.scale.height);
+      // release the texture generated for the previous width (only the road uses these keys)
+      if (prevKey && prevKey !== key && prevKey.indexOf('road_texture_') === 0 && this.textures.exists(prevKey)) {
+        this.textures.remove(prevKey);
+      }
+    });
+  }
+
+  _onResize(gameSize) {
+    const w = gameSize?.width ?? this.scale.width;
+    const h = gameSize?.height ?? this.scale.height;
+    this.L = getGameplayLayout(w, h);
+    const L = this.L;
+    // Cheap, immediate reflow with the current texture. The road texture itself is regenerated
+    // once resizing settles (_scheduleRoadTextureRefresh), so dragging the window does not
+    // allocate one texture per pixel width.
+    if (this.road && this.road.scene) { this.road.setPosition(L.playRect.left, 0); this.road.setSize(L.playRect.width, h); }
+    if (this.grassLeft && this.grassLeft.scene) { this.grassLeft.setPosition(0, 0); this.grassLeft.setSize(L.playRect.left, h); }
+    if (this.grassRight && this.grassRight.scene) { this.grassRight.setPosition(L.playRect.right, 0); this.grassRight.setSize(Math.max(0, w - L.playRect.right), h); }
+    if (this.laneGraphics && this.laneGraphics.scene) this._drawLaneLines();
+    this._scheduleRoadTextureRefresh();
+    // reset dynamic position-sensitive objects to avoid glitches
+    try {
+      if (this.trafficGroup) {
+        /** @type {any[]} */ (this.trafficGroup.getChildren()).forEach((v) => {
+          if (v.active) { v.setActive(false).setVisible(false).setPosition(-100,-100); }
+          if (v.shadow) v.shadow.setActive(false).setVisible(false).setPosition(-100,-100);
+        });
+      }
+      this._seenVehicles && this._seenVehicles.clear && this._seenVehicles.clear();
+    } catch (e) {}
+    try {
+      if (this.propGroup) {
+        this.propGroup.forEach((p) => { p.setVisible(false); if (p.shadow) p.shadow.setVisible(false); });
+      }
+    } catch (e) {}
+    try {
+      if (this.gangGroup) {
+        this.gangGroup.forEach((g, i) => {
+          if (g.visible) g.setPosition(this.hero.x + (i - 1.5) * 55 * L.scale, h + 80 + i * 25);
+        });
+      }
+    } catch (e) {}
+    if (this.hero && typeof this.currentLane === 'number') {
+      const tx = L.lanesX[this.currentLane] ?? L.lanesX[1];
+      this._heroBaseY = h * HERO_Y_RATIO;
+      if (this.textures.exists('v_player_tuktuk')) {
+        const heroSrc = this.textures.get('v_player_tuktuk').getSourceImage();
+        const laneW = L.lanesX[1] - L.lanesX[0];
+        if (heroSrc && laneW > 0) {
+          const heroScale = (laneW * HERO_SCALE_TO_LANE) / heroSrc.width;
+          this.hero.setScale(heroScale);
+          this._heroBaseScaleX = heroScale;
+          this._heroBaseScaleY = heroScale;
+        }
+      }
+      this.hero.setPosition(tx, this._heroBaseY);
+      if (this.heroShadow) {
+        this.heroShadow.setPosition(tx + 2 * L.scale, this._heroBaseY + 36 * L.scale);
+        if (this.hero.displayWidth > 0) {
+          this.heroShadow.setScale((this.hero.displayWidth * 0.85) / 80, (this.hero.displayHeight * 0.25) / 40);
+        }
+      }
+    }
+    if (this._coinIcon) this._coinIcon.setPosition(w - 12 - 36, 18);
+    if (this.scoreText) this.scoreText.setPosition(w - 12, 12);
+    if (this.chaseText) this.chaseText.setPosition(w / 2, 160).setWordWrapWidth(w - 40);
+    if (this.escapedText) this.escapedText.setPosition(w / 2, h / 2 - 80);
+    if (this.levelBanner) this.levelBanner.setPosition(w / 2, 120);
+    if (this.levelCompleteText) this.levelCompleteText.setPosition(w / 2, h / 2).setWordWrapWidth(w - 40);
+    if (this._gradeOverlay) { this._gradeOverlay.setPosition(w/2,h/2); this._gradeOverlay.setSize(w,h); }
+    if (this._vignetteGfx && this._animQuality !== 'low') {
+      this._vignetteGfx.clear();
+      this._vignetteGfx.fillStyle(0x000000, 0.18);
+      this._vignetteGfx.fillRect(0, 0, w, 40);
+      this._vignetteGfx.fillRect(0, h - 40, w, 40);
+      this._vignetteGfx.fillStyle(0x000000, 0.12);
+      this._vignetteGfx.fillRect(0, 0, 30, h);
+      this._vignetteGfx.fillRect(w - 30, 0, 30, h);
+    }
+    if (this._streakGfx) this._streakGfx.clear();
+  }
+
+  _cleanupAll() {
+    this.chaseSM.reset();
+    try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
+    this._stopNitroSound();
+    if (this._spawnTimer) this._spawnTimer.remove(false);
+    if (this._roadRefreshTimer) { this._roadRefreshTimer.remove(false); this._roadRefreshTimer = null; }
+    if (this._levelCompleteTimer) { this._levelCompleteTimer.remove(false); this._levelCompleteTimer = null; }
+    if (this.dustEmitter) { this.dustEmitter.stop(); this.dustEmitter.destroy(); this.dustEmitter = null; }
+  }
+
+  _stopNitroSound() {
+    if (this._nitroSoundPlaying) {
+      try { if (this.sound) this.sound.stopByKey(this._nitroWhooshKey); } catch (e) {}
+      this._nitroSoundPlaying = false;
+    }
+  }
+
+  createRoadTexture() {
+    // Pure texture factory: builds (or reuses) the road texture for the current play area width
+    // and returns its key. It must never touch this.road - a restart can leave this.road pointing
+    // at a TileSprite that was already destroyed by the previous shutdown.
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const W = Math.max(64, Math.floor(L.playRect.width));
+    const key = `road_texture_${W}`;
+    if (this.textures.exists(key)) {
+      this._roadTexKey = key;
+      return key;
+    }
+    const H = 256;
+    const g = this.make.graphics({ x: 0, y: 0 }, false);
+    g.fillStyle(0x2e3238, 1);
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 1200; i++) {
+      const c = Phaser.Math.RND.pick([0x3a3f46, 0x282c31, 0x333840]);
+      g.fillStyle(c, Phaser.Math.FloatBetween(0.12, 0.4));
+      g.fillRect(Phaser.Math.Between(0, W - 1), Phaser.Math.Between(0, H - 1), Phaser.Math.Between(1, 3), Phaser.Math.Between(1, 3));
+    }
+    // positions in texture space: map from layout (relative to playRect.left) to 0..W
+    const edgeL = L.edgeL - L.playRect.left;
+    const edgeR = L.edgeR - L.playRect.left;
+    const lanesX = L.lanesX.map(x => x - L.playRect.left);
+    g.fillStyle(0x8a8a82, 1);
+    g.fillRect(edgeL - 10, 0, 10, H);
+    g.fillRect(edgeR, 0, 10, H);
+    g.fillStyle(0xbdbdb5, 0.6);
+    g.fillRect(edgeL - 10, 0, 2, H);
+    g.fillRect(edgeR + 8, 0, 2, H);
+    g.fillStyle(0x4a4a44, 0.5);
+    g.fillRect(edgeL - 2, 0, 2, H);
+    g.fillRect(edgeR, 0, 2, H);
+    g.fillStyle(0xeeeeee, 0.95);
+    g.fillRect(edgeL, 0, 4, H);
+    g.fillRect(edgeR - 4, 0, 4, H);
+    for (let l = 0; l < 3; l++) {
+      const x = (lanesX[l] + lanesX[l + 1]) / 2;
+      for (let y = 0; y < H; y += 64) {
+        g.fillStyle(0xd8d8d8, Phaser.Math.FloatBetween(0.55, 0.9));
+        g.fillRect(x - 3, y + Phaser.Math.Between(0, 2), 6, 28);
+      }
+    }
+    g.generateTexture(key, W, H);
+    g.destroy();
+    this._roadTexKey = key;
+    // grass textures (once)
+    if (!this.textures.exists('grass_texture')) {
+      const gg = this.make.graphics({ x: 0, y: 0 }, false);
+      gg.fillStyle(0x6b8f4e, 1);
+      gg.fillRect(0, 0, 160, H);
+      for (let i = 0; i < 500; i++) {
+        const c = Phaser.Math.RND.pick([0x7ba05b, 0x587a3c, 0x6f9950, 0x4f6f38]);
+        gg.fillStyle(c, Phaser.Math.FloatBetween(0.3, 0.7));
+        gg.fillRect(Phaser.Math.Between(0, 159), Phaser.Math.Between(0, H - 1), Phaser.Math.Between(2, 5), Phaser.Math.Between(2, 5));
+      }
+      for (let i = 0; i < 80; i++) {
+        gg.fillStyle(Phaser.Math.RND.pick([0xffe082, 0xffffff, 0x8d6e63]), 0.6);
+        gg.fillCircle(Phaser.Math.Between(5, 155), Phaser.Math.Between(0, H - 1), Phaser.Math.Between(1, 2));
+      }
+      gg.generateTexture('grass_texture', 160, H);
+      gg.destroy();
+    }
+    if (!this.textures.exists('grass_edge_tex')) {
+      const ge = this.make.graphics({ x: 0, y: 0 }, false);
+      ge.fillStyle(0x5a7a42, 1);
+      ge.fillRect(0, 0, 24, H);
+      for (let i = 0; i < 120; i++) { ge.fillStyle(0x4e6b38, 0.5); ge.fillRect(Phaser.Math.Between(0, 23), Phaser.Math.Between(0, H - 1), 3, 3); }
+      ge.generateTexture('grass_edge_tex', 24, H);
+      ge.destroy();
+    }
+    return key;
+  }
+
+  _drawLaneLines() {
+    this.laneGraphics.clear();
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    this.laneGraphics.lineStyle(2, 0xffffff, 0.25);
+    L.lanesX.forEach((x) => { this.laneGraphics.beginPath(); this.laneGraphics.moveTo(x, 0); this.laneGraphics.lineTo(x, this.scale.height); this.laneGraphics.strokePath(); });
+  }
+
+  _initTrafficPool() { for (let i = 0; i < 24; i++) { const img = /** @type {any} */ (this.add.image(-100, -100, 'v_kandy_bus').setActive(false).setVisible(false).setDepth(6)); img.shadow = this.add.image(-100, -100, 'shadow_soft').setActive(false).setVisible(false).setDepth(5).setAlpha(0.35); img.trafficKey = null; img.vehicleSpeed = 0; img.lane = -1; img._hitId = i; this.trafficGroup.add(img); } }
+  _pickTrafficKey() { const allowed = this.cfg.variety || ['cars_tuktuks', 'buses', 'motorcycles', 'carts']; const entries = Object.entries(TRAFFIC_TYPES).filter(([, v]) => allowed.includes(v.group)); const pool = entries.length ? entries : Object.entries(TRAFFIC_TYPES); const total = pool.reduce((s, [, v]) => s + v.weight, 0); let r = Phaser.Math.FloatBetween(0, total); for (const [key, v] of pool) { r -= v.weight; if (r <= 0) return key; } return pool[0][0]; }
+  spawnTrafficRow(forceSingle = false) { const maxB = this.cfg.maxBlocked || 2; const maxBlocked = forceSingle ? 1 : (this._lastRowBlockedCount >= maxB ? Phaser.Math.Between(1, Math.max(1, maxB - 1)) : Phaser.Math.Between(1, maxB)); const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2, 3]).slice(0, Math.min(maxBlocked, 3)); lanes.forEach((lane) => this._spawnVehicle(lane, this._pickTrafficKey())); this._lastRowBlockedCount = lanes.length; this._currentSpawnInterval = this.cfg.spawnRate * Phaser.Math.FloatBetween(1 - SPAWN_INTERVAL_VARIATION, 1 + SPAWN_INTERVAL_VARIATION); if (this._spawnTimer) /** @type {any} */ (this._spawnTimer).delay = this._currentSpawnInterval; }
+
+  _spawnVehicle(lane, key, y = -120) {
+    const v = this.trafficGroup.getFirstDead(false);
+    if (!v || !this.textures.exists(key)) return null;
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const src = this.textures.get(key).getSourceImage();
+    const laneW = L.lanesX[1] - L.lanesX[0];
+    const scale = (laneW * TRAFFIC_TYPES[key].laneWidthFrac) / src.width;
+    v.setTexture(key).setScale(scale).setPosition(L.lanesX[lane], y).setActive(true).setVisible(true).setAngle(0).setAlpha(1);
+    v.lane = lane; v.trafficKey = key;
+    v.vehicleSpeed = this.scrollSpeed + TRAFFIC_TYPES[key].speedMul;
+    const sw = (v.displayWidth * 0.8) / 80;
+    const sh = (v.displayHeight * 0.22) / 40;
+    v.shadow.setTexture('shadow_soft').setScale(sw, sh).setPosition(L.lanesX[lane] + 2 * L.scale, y + v.displayHeight * 0.34).setActive(true).setVisible(true);
+    this._seenVehicles.delete(v._hitId); this._totalSpawned++; return v;
+  }
+
+  _spawnTestAhead() {
+    if (this._frozen || this._levelComplete) return;
+    this._spawnVehicle(this.currentLane, this._pickTrafficKey(), this.hero.y - 420);
+  }
+
+  _spawnTestSide() {
+    if (this._frozen || this._levelComplete) return;
+    const lane = this.currentLane > 0 ? this.currentLane - 1 : 1;
+    this._spawnVehicle(lane, this._pickTrafficKey(), this.hero.y - 300);
+  }
+
+  _queueLane(dir) { if (dir === 0 || this._frozen || this._levelComplete) return; if (this._tweening) { this._bufferedInput = dir; return; } this._changeLane(dir); }
+
+  _changeLane(dir) {
+    const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+    const next = this.currentLane + dir;
+    if (next < 0 || next >= L.lanesX.length) { this._bump(dir); return; }
+    this.currentLane = next; this._tweening = true;
+    const targetX = L.lanesX[next];
+    this.tweens.add({
+      targets: this.hero, x: targetX, duration: LANE_TWEEN_MS, ease: 'Sine.easeInOut',
+      onUpdate: () => {
+        const tw = this.tweens.getTweensOf(this.hero)[0];
+        const p = tw ? tw.progress : 0;
+        const ang = Math.sin(p * Math.PI) * HERO_TILT_DEG * dir;
+        this.hero.setAngle(ang);
+        this.hero.setScale(this._heroBaseScaleX * (1 - 0.04 * Math.sin(p * Math.PI)), this._heroBaseScaleY * (1 + 0.04 * Math.sin(p * Math.PI)));
+        this.heroShadow.x = this.hero.x + 2 * L.scale;
+        this.heroShadow.y = this._heroBaseY + 36 * L.scale;
+      },
+      onComplete: () => {
+        this.hero.setAngle(0);
+        this.hero.setScale(this._heroBaseScaleX, this._heroBaseScaleY);
+        this.heroShadow.x = this.hero.x + 2 * L.scale;
+        this.heroShadow.y = this._heroBaseY + 36 * L.scale;
+        this._tweening = false;
+        if (this._bufferedInput !== 0) { const d = this._bufferedInput; this._bufferedInput = 0; this._changeLane(d); }
+      }
+    });
+    this.tweens.add({ targets: this.heroShadow, x: targetX + 2 * L.scale, duration: LANE_TWEEN_MS, ease: 'Sine.easeInOut' });
   }
 
   _bump(dir) {
@@ -315,175 +704,129 @@ export default class GameScene extends Phaser.Scene {
     const ox = this.hero.x;
     this.tweens.add({ targets: this.hero, x: ox + dir * 8 * L.scale, duration: 70, yoyo: true, ease: 'Sine.easeInOut', onUpdate: () => { this.heroShadow.x = this.hero.x + 2 * L.scale; }, onComplete: () => { this.hero.setX(ox); this.heroShadow.x = ox + 2 * L.scale; } });
   }
+
   update(time, delta) {
     const dt = delta / 1000; const dtMs = delta;
-    if (!this._frozen && !this._levelComplete && time >= this._inputIgnoredUntil) {
-      // -------- SPEED MODEL: accelerate/brakes/nitro/gang gap ----------
-      const profile = Speed.SPEED_MODEL[this.level] || Speed.SPEED_MODEL[1];
-      const safeSpeed = Speed.SAFE_SPEED[this.level] || Speed.SAFE_SPEED[1];
+    if (!this._frozen && !this._levelComplete) {
+      this.levelElapsed += dt;
 
-      // --- Acceleration / deceleration ---
-      const accelTime = Speed.ACCEL_TIME_SEC;
-      const decelTime = Speed.DECEL_TIME_SEC;
-      const brakeFactor = 0.6;
+      // -------- SPEED MODEL: accelerate/brake/nitro/gang gap ----------
+      if (time >= this._inputIgnoredUntil) {
+        const safeSpeed = Speed.SAFE_SPEED[this.level] || Speed.SAFE_SPEED[1];
+        this.safeSpeed = safeSpeed;
+        if (this._nitroActive && this._nitroLevel <= Speed.NITRO.minToStart) this._nitroActive = false;
+        const nitroEngaged = this._nitroActive && this._nitroLevel > Speed.NITRO.minToStart;
 
-      if (this._accelerating) {
-        this._targetSpeedKmh = Speed.clampSpeedKmh(
-          this._targetSpeedKmh,
-          this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed
-        );
-        const progress = 1 - Math.exp(-dt / accelTime * 2);
+        let target;
+        if (nitroEngaged) target = this.nitroTopSpeed;
+        else if (this._braking) target = this.idleSpeed;
+        else if (this._accelerating) target = this.topSpeed;
+        else target = this.cruiseSpeed;
+
+        const timeConst = this._braking
+          ? Math.max(0.1, Speed.DECEL_TIME_SEC * 0.5)
+          : (target > this._currentSpeedKmh ? Speed.ACCEL_TIME_SEC : Speed.DECEL_TIME_SEC);
+        const k = 1 - Math.exp(-dt * 3 / Math.max(0.1, timeConst));
+        this._currentSpeedKmh += (target - this._currentSpeedKmh) * k;
+        this._targetSpeedKmh = target;
         this._currentSpeedKmh = Speed.clampSpeedKmh(
-          this.idleSpeed + (this._targetSpeedKmh - this.idleSpeed) * progress,
-          this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed
+          this._currentSpeedKmh, this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed
         );
-      } else if (this._braking) {
-        const targetBrake = this.idleSpeed * brakeFactor;
-        const progress = 1 - Math.exp(-dt / decelTime);
-        this._currentSpeedKmh = Speed.clampSpeedKmh(
-          this.idleSpeed + (targetBrake - this.idleSpeed) * progress,
-          this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed
-        );
-      } else {
-        const progress = 1 - Math.exp(-dt / decelTime);
-        this._currentSpeedKmh = Speed.clampSpeedKmh(
-          this.idleSpeed + (this._targetSpeedKmh - this.idleSpeed) * (1 - progress),
-          this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed
-        );
-        if (this._targetSpeedKmh > this.cruiseSpeed) {
-          this._targetSpeedKmh = this.cruiseSpeed;
+
+        if (nitroEngaged) {
+          this._nitroLevel = Math.max(0, this._nitroLevel - Speed.NITRO.drainPerSec * dt);
+          if (!this._nitroSoundPlaying) {
+            try {
+              if (this.sound && this.cache && this.cache.audio && this.cache.audio.exists(this._nitroWhooshKey)) {
+                this.sound.play(this._nitroWhooshKey, { loop: true, volume: 0.3 });
+                this._nitroSoundPlaying = true;
+              }
+            } catch (e) {}
+          }
+        } else {
+          if (this._nitroSoundPlaying) this._stopNitroSound();
+          if (this._accelerating && this._nitroLevel < Speed.NITRO.startLevel) {
+            this._nitroLevel = Math.min(Speed.NITRO.startLevel, this._nitroLevel + Speed.NITRO.refillPerSec * dt);
+          }
         }
-      }
+        try { this.cameras.main.setZoom(nitroEngaged ? 1 - Speed.NITRO.cameraZoom : 1); } catch (e) {}
 
-      // --- NITRO ---
-      if (this._nitroActive && this._nitroLevel > Speed.NITRO.minToStart) {
-        this._nitroLevel -= Speed.NITRO.drainPerSec * dt;
-        if (this._nitroLevel < 0) this._nitroLevel = 0;
-        this._targetSpeedKmh = Speed.clampSpeedKmh(this.nitroTopSpeed, this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed);
-        const nitroProgress = 1 - Math.exp(-dt / accelTime);
-        this._currentSpeedKmh = Speed.clampSpeedKmh(
-          this.idleSpeed + (this.nitroTopSpeed - this.idleSpeed) * nitroProgress,
-          this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed
-        );
-        try { if (this.sound && this.cache && this.cache.audio && this.cache.audio.exists(this._nitroWhooshKey)) { this.sound.play(this._nitroWhooshKey, { loop: true, volume: 0.3 }); } } catch (e) {}
-        try { this.cameras.main.setZoom(this.cameras.main.zoom - Speed.NITRO.cameraZoom * dt); } catch (e) {}
-        if (Speed.CHASE.shortensWithNitro && this.chaseSM.getState() === CHASE_STATES.CHASED) {
-          this.chaseSM._chaseTimeLeft = this.chaseSM._chaseTimeLeft * (1 / 1.3);
-        }
-        this._nitroActive = true;
-      } else {
-        if (!this._accelerating && this._nitroLevel < Speed.NITRO.startLevel) {
-          this._nitroLevel += Speed.NITRO.refillPerSec * dt;
-          if (this._nitroLevel > Speed.NITRO.startLevel) this._nitroLevel = Speed.NITRO.startLevel;
-        }
-        this._nitroActive = false;
-        try { if (this.sound && this.cache && this.cache.audio && this.cache.audio.exists(this._nitroWhooshKey)) { this.sound.stopByKey(this._nitroWhooshKey); } } catch (e) {}
-        try { this.cameras.main.setZoom(1); } catch (e) {}
-      }
-
-      this._currentSpeedKmh = Speed.clampSpeedKmh(this._currentSpeedKmh, this.idleSpeed, this.cruiseSpeed, this.topSpeed, this.nitroTopSpeed);
-
-      // --- GANG GAP (0-100) ---
-      if (time > this._gangGapStartTime) {
-        const speedBelowSafe = this._currentSpeedKmh < this.safeSpeed;
+        // --- GANG GAP (0-100) ---
+        const speedBelowSafe = this._currentSpeedKmh < safeSpeed;
         if (speedBelowSafe) {
-          const speedRatio = Math.max(0, (this.safeSpeed - this._currentSpeedKmh) / Math.max(1, this.safeSpeed - this.idleSpeed));
-          const shrinkRate = Speed.GANG_GAP.shrinkRateIdle * (1 + speedRatio);
-          this._gangGap -= shrinkRate * dt;
-          if (this._gangGap < 0) this._gangGap = 0;
+          const speedRatio = Math.max(0, (safeSpeed - this._currentSpeedKmh) / Math.max(1, safeSpeed - this.idleSpeed));
+          let shrinkRate = Speed.GANG_GAP.shrinkRateIdle * (1 + speedRatio);
+          if (this.chaseSM.getState() === CHASE_STATES.CHASED) shrinkRate *= Speed.GANG_GAP.chaseShrinkMult;
+          this._gangGap = Math.max(0, this._gangGap - shrinkRate * dt);
           this._gangGapDirection = -1;
         } else {
-          this._gangGap += Speed.GANG_GAP.refillRate * dt;
-          if (this._gangGap > Speed.GANG_GAP.start) this._gangGap = Speed.GANG_GAP.start;
+          this._gangGap = Math.min(Speed.GANG_GAP.start, this._gangGap + Speed.GANG_GAP.refillRate * dt);
           this._gangGapDirection = 1;
         }
-        if (this.chaseSM.getState() === CHASE_STATES.CHASED && speedBelowSafe) {
-          this._gangGap -= (Speed.GANG_GAP.chaseShrinkMult - 1) * dt;
+
+        // -------- WORLD SPEED from displayed speed --------
+        const worldSpeedFactor = this._currentSpeedKmh / this.cruiseSpeed;
+        this.scrollSpeed = this.baseSpeed * worldSpeedFactor;
+        if (this.chaseSM.getState() === CHASE_STATES.CHASED) {
+          this.scrollSpeed *= 1.1;
         }
-      }
-      const gangBelowThreshold = this._gangGap < Speed.GANG_GAP.warningThreshold;
-
-      this._updateSpeedHUD();
-      this._updateGangGapIndicator(gangBelowThreshold);
-
-      // -------- WORLD SPEED from displayed speed --------
-      const worldSpeedFactor = this._currentSpeedKmh / this.cruiseSpeed;
-      this.scrollSpeed = this.baseSpeed * worldSpeedFactor;
-
-      if (this.chaseSM.getState() === CHASE_STATES.CHASED) {
-        this.scrollSpeed *= Speed.CHASE.CHASE_SPEED_FACTOR;
+      } else {
+        this.scrollSpeed = this.baseSpeed;
       }
 
       this.road.tilePositionY -= this.scrollSpeed * dt;
       this.grassLeft.tilePositionY -= this.scrollSpeed * dt;
       this.grassRight.tilePositionY -= this.scrollSpeed * dt;
       this._distanceAccum += this.scrollSpeed * dt;
+      const pts = Math.floor(this._distanceAccum / 10) * SCORE_PER_10PX;
+      if (pts > 0) { this._score += pts; this._distanceAccum -= pts / SCORE_PER_10PX * 10; this.scoreText.setText(`Score: ${this._score}`); }
 
-      const active = this.trafficGroup.getChildren().filter((v) => v.active);
-      active.forEach((v) => {
-        const oldVF = v.vehicleSpeed;
-        v.vehicleSpeed = oldVF * worldSpeedFactor;
-        v.shadow.x = v.x + 2;
-        v.shadow.y = v.y + v.displayHeight * 0.34;
-        if (v.y - v.displayHeight > this.scale.height + 40) { this._seenVehicles.delete(v._hitId); v.setActive(false).setVisible(false).setPosition(-100, -100); v.shadow.setActive(false).setVisible(false).setPosition(-100, -100); v.trafficKey = null; v.lane = -1; }
-      });
-
-      if (!this._frozen && !this._levelComplete && this._animQuality === 'high' && !this._tweening) {
-        const bounceMult = Math.max(1, this._currentSpeedKmh / this.cruiseSpeed);
-        const bob = Math.sin(time * 0.001 * HERO_BOUNCE_BASE_HZ * bounceMult) * HERO_BOUNCE_AMP;
-        this.hero.y = this._heroBaseY + bob;
-        this.heroShadow.y = this._heroBaseY + 36 + bob * 0.5;
-        this.heroShadow.x = this.hero.x + 2;
-      } else if (!this._tweening) {
-        this.hero.y = this._heroBaseY;
-        this.heroShadow.y = this._heroBaseY + 36;
-        this.heroShadow.x = this.hero.x + 2;
-      }
-
-      if (this.dustEmitter && this._animQuality === 'high' && !this._frozen && !this._levelComplete) {
-        this.dustEmitter.setPosition(this.hero.x, this.hero.y + this.hero.displayHeight * 0.35);
-        this.dustEmitter.frequency = Math.max(60, 200 - this.scrollSpeed * 0.2);
-        if (!this.dustEmitter.on) this.dustEmitter.start();
-      } else if (this.dustEmitter) { this.dustEmitter.stop(); }
-
-      if (this._streakGfx) {
-        if (this._animQuality !== 'low' && !this._frozen && !this._levelComplete) {
-          this._streakGfx.clear();
-          const spd = this.scrollSpeed || this.baseSpeed;
-          const intensity = Math.min(0.35, Math.max(0, (spd - 200) / 400));
-          if (intensity > 0.02) {
-            this._streakGfx.fillStyle(0xffffff, intensity * 0.5);
-            const Ls = this.L || getGameplayLayout(this.scale.width, this.scale.height);
-            const edgeL = Ls.edgeL;
-            const edgeR = Ls.edgeR;
-            for (let i = 0; i < 5; i++) {
-              const y = (time * 0.4 + i * 220) % (this.scale.height + 40) - 20;
-              this._streakGfx.fillRect(edgeL - 14 * Ls.scale, y, 2 * Ls.scale, 26 * Ls.scale);
-              this._streakGfx.fillRect(edgeR + 12 * Ls.scale, y + 80, 2 * Ls.scale, 26 * Ls.scale);
+      this._propSpawnT += dtMs;
+      if (this._propSpawnT > this._propSpawnInterval) {
+        this._propSpawnT = 0;
+        this._propSpawnInterval = Phaser.Math.Between(1800, 2800);
+        const free = this.propGroup.find((p) => !p.visible);
+        if (free) {
+          let k = Phaser.Utils.Array.GetRandom(this._propKeysPool || ['flag_tree']);
+          if (this._propKeysPool && this._propKeysPool.length > 1) {
+            let tries = 0;
+            while (k === this._lastPropKey && tries < 6) { k = Phaser.Utils.Array.GetRandom(this._propKeysPool); tries++; }
+          }
+          this._lastPropKey = k;
+          if (!this.textures.exists(k)) k = this._propKeysPool[0];
+          if (this.textures.exists(k)) {
+            const side = Math.random() < 0.5 ? 'left' : 'right';
+            const L = this.L || getGameplayLayout(this.scale.width, this.scale.height);
+            const x = side === 'left'
+              ? Phaser.Math.Between(10, Math.max(10, L.edgeL - 160 * L.scale))
+              : Phaser.Math.Between(Math.min(this.scale.width - 10, L.edgeR + 160 * L.scale), this.scale.width - 10);
+            free.setTexture(k);
+            free._propKey = k;
+            const src = this.textures.get(k).getSourceImage();
+            const baseS = src ? Math.min(1, 120 / src.width) : 1;
+            const s = baseS * Phaser.Math.FloatBetween(0.85, 1.15);
+            free.setScale(s);
+            free.setPosition(x, -90).setVisible(true);
+            if (free.shadow) {
+              free.shadow.setPosition(x + 3, -90 + (free.displayHeight || 60) * 0.4);
+              free.shadow.setScale((free.displayWidth * 0.7) / 80, (free.displayHeight * 0.15) / 40);
+              free.shadow.setVisible(true);
             }
           }
-        } else {
-          this._streakGfx.clear();
         }
       }
 
-      this.propGroup.forEach((p) => {
-        if (!p.visible) return;
-        p.y += this.scrollSpeed * dt * 0.6;
-        if (p.shadow) { p.shadow.x = p.x + 3; p.shadow.y = p.y + (p.displayHeight || 60) * 0.4; }
-        if (p.y > this.scale.height + 120) { p.setVisible(false); if (p.shadow) p.shadow.setVisible(false); }
-      });
-
       if (this.levelElapsed >= (this.cfg.lengthSec || 60)) this._onLevelComplete();
-
-      if (this._gangGap <= 0) {
-        this._triggerGameOver('CAUGHT');
-      }
-    } else if (!this._frozen && !this._levelComplete) {
-      this.scrollSpeed = this.baseSpeed;
+      if (this._gangGap <= 0) this._triggerGameOver('CAUGHT');
     }
 
-    // --- Existing code below (kept unchanged) ---
+    // progress bar
+    const prog = Math.min(1, this.levelElapsed / (this.cfg.lengthSec || 60));
+    const pbw = this.scale.width - 40;
+    this.progressBarBg.clear(); this.progressBarFill.clear();
+    this.progressBarBg.fillStyle(0x222222, 0.8); this.progressBarBg.fillRect(20, 70, pbw, 8);
+    this.progressBarFill.fillStyle(0x66ccff, 1); this.progressBarFill.fillRect(20, 70, pbw * prog, 8);
+
     // speed streaks
     if (this._streakGfx) {
       if (this._animQuality !== 'low' && !this._frozen && !this._levelComplete) {
@@ -512,6 +855,7 @@ export default class GameScene extends Phaser.Scene {
       if (p.shadow) { p.shadow.x = p.x + 3; p.shadow.y = p.y + (p.displayHeight || 60) * 0.4; }
       if (p.y > this.scale.height + 120) { p.setVisible(false); if (p.shadow) p.shadow.setVisible(false); }
     });
+
     // hero bounce
     if (!this._frozen && !this._levelComplete && this._animQuality === 'high' && !this._tweening) {
       const bob = Math.sin(time * 0.001 * HERO_BOUNCE_BASE_HZ * (this.scrollSpeed / this.baseSpeed)) * HERO_BOUNCE_AMP;
@@ -523,51 +867,113 @@ export default class GameScene extends Phaser.Scene {
       this.heroShadow.y = this._heroBaseY + 36;
       this.heroShadow.x = this.hero.x + 2;
     }
+
     // dust
     if (this.dustEmitter && this._animQuality === 'high' && !this._frozen && !this._levelComplete) {
       this.dustEmitter.setPosition(this.hero.x, this.hero.y + this.hero.displayHeight * 0.35);
       this.dustEmitter.frequency = Math.max(60, 200 - this.scrollSpeed * 0.2);
       if (!this.dustEmitter.on) this.dustEmitter.start();
-    } else if (this.dustEmitter) { this.dustEmitter.stop(); }
+    } else if (this.dustEmitter) {
+      this.dustEmitter.stop();
+    }
 
-    const active = this.trafficGroup.getChildren().filter((v) => v.active);
+    /** @type {any[]} */
+    const active = /** @type {any[]} */ (this.trafficGroup.getChildren()).filter((v) => v.active);
     if (!this._frozen && !this._levelComplete) {
       active.forEach((v) => {
+        const mul = (TRAFFIC_TYPES[v.trafficKey] && TRAFFIC_TYPES[v.trafficKey].speedMul) || 0;
+        v.vehicleSpeed = (this.scrollSpeed || this.baseSpeed) + mul;
         v.y += v.vehicleSpeed * dt;
         v.shadow.x = v.x + 2;
         v.shadow.y = v.y + v.displayHeight * 0.34;
         if (v.y - v.displayHeight > this.scale.height + 40) { this._seenVehicles.delete(v._hitId); v.setActive(false).setVisible(false).setPosition(-100, -100); v.shadow.setActive(false).setVisible(false).setPosition(-100, -100); v.trafficKey = null; v.lane = -1; }
       });
     }
-    const chaseEvt = this.chaseSM.update(dtMs);
+
+    const chaseNitroBoost = (this._nitroActive && this.chaseSM.getState() === CHASE_STATES.CHASED && Speed.CHASE.shortensWithNitro) ? 1.3 : 1;
+    const chaseEvt = this.chaseSM.update(dtMs * chaseNitroBoost);
     if (chaseEvt === 'CHASE_EXPIRED') this._endChaseSuccess();
     if (this.chaseSM.getState() === CHASE_STATES.CHASED) {
       const t = time * GANG_BOB_SPEED;
       this.gangGroup.forEach((g, i) => { if (!g.visible) return; const targetX = this.hero.x + (i - 1.5) * 55; const targetY = this.hero.y + 140 + i * 25; g.x += (targetX - g.x) * GANG_FOLLOW_LERP; g.y += (targetY - g.y) * GANG_FOLLOW_LERP; g.y += Math.sin(t + g._bobPhase) * 0.6; g.angle = Math.sin(t * 1.3 + g._wobblePhase) * (this._animQuality === 'high' ? 3 : 1); });
-    } else { this.gangGroup.forEach((g) => { g.angle = 0; if (g.visible && g.y > this.scale.height + 60) g.setVisible(false); }); }
+    } else {
+      this.gangGroup.forEach((g) => { g.angle = 0; if (g.visible && g.y > this.scale.height + 60) g.setVisible(false); });
+    }
 
     if (!this._frozen && !this._levelComplete && time >= this._hitCooldownUntil) {
       const heroRect = getHeroHitbox(this.hero);
-      for (const v of active) { if (this._seenVehicles.has(v._hitId)) continue; const vRect = getVehicleHitbox(v); const hitType = classifyHit(heroRect, vRect, this._tweening); if (hitType) { this._seenVehicles.add(v._hitId); this._hitCooldownUntil = time + HIT_COOLDOWN_MS; this._lastHitType = hitType; if (hitType === 'HEAD_ON') { try { vibrate(120); } catch (e) {} this._headOnCount++; this._triggerGameOver('HEAD_ON'); } else { try { vibrate(40); } catch (e) {} this._sideCount++; const st = this.chaseSM.getState(); if (st === CHASE_STATES.NORMAL && this.chaseSM.getGraceLeft() <= 0) this._startChase(); else if (st === CHASE_STATES.CHASED) this._triggerGameOver('SECOND_SIDE_HIT'); } break; } }
+      for (const v of active) {
+        if (this._seenVehicles.has(v._hitId)) continue;
+        const vRect = getVehicleHitbox(v);
+        const hitType = classifyHit(heroRect, vRect, this._tweening);
+        if (hitType) {
+          this._seenVehicles.add(v._hitId);
+          this._hitCooldownUntil = time + HIT_COOLDOWN_MS;
+          this._lastHitType = hitType;
+          if (hitType === 'HEAD_ON') {
+            try { vibrate(120); } catch (e) {}
+            this._headOnCount++;
+            this._triggerGameOver('HEAD_ON');
+          } else {
+            try { vibrate(40); } catch (e) {}
+            this._sideCount++;
+            const st = this.chaseSM.getState();
+            if (st === CHASE_STATES.NORMAL && this.chaseSM.getGraceLeft() <= 0) this._startChase();
+            else if (st === CHASE_STATES.CHASED) this._triggerGameOver('SECOND_SIDE_HIT');
+          }
+          break;
+        }
+      }
     }
     const heroRectNow = getHeroHitbox(this.hero);
-    active.forEach((v) => { if (!this._seenVehicles.has(v._hitId)) return; const vr = getVehicleHitbox(v); const ox = Math.max(0, Math.min(heroRectNow.right, vr.right) - Math.max(heroRectNow.left, vr.left)); const oy = Math.max(0, Math.min(heroRectNow.bottom, vr.bottom) - Math.max(heroRectNow.top, vr.top)); if (ox <= 0 || oy <= 0) this._seenVehicles.delete(v._hitId); });
+    active.forEach((v) => {
+      if (!this._seenVehicles.has(v._hitId)) return;
+      const vr = getVehicleHitbox(v);
+      const ox = Math.max(0, Math.min(heroRectNow.right, vr.right) - Math.max(heroRectNow.left, vr.left));
+      const oy = Math.max(0, Math.min(heroRectNow.bottom, vr.bottom) - Math.max(heroRectNow.top, vr.top));
+      if (ox <= 0 || oy <= 0) this._seenVehicles.delete(v._hitId);
+    });
 
     this.overlayGfx.clear(); this.countdownBarBg.clear(); this.countdownBarFill.clear();
-    if (this.chaseSM.getState() === CHASE_STATES.CHASED) { const tLeft = this.chaseSM.getChaseTimeLeft(); const pct = Math.max(0, tLeft / this.cfg.chaseDuration); const pulse = 0.5 + 0.5 * Math.sin(time * 0.01); this.overlayGfx.lineStyle(6, 0xff0000, 0.4 + 0.4 * pulse); this.overlayGfx.strokeRect(3, 3, this.scale.width - 6, this.scale.height - 6); const bw = this.scale.width - 40; this.countdownBarBg.fillStyle(0x333333, 0.9); this.countdownBarBg.fillRect(20, 50, bw, 10); this.countdownBarFill.fillStyle(0xff2222, 1); this.countdownBarFill.fillRect(20, 50, bw * pct, 10); }
-    const prog = Math.min(1, this.levelElapsed / (this.cfg.lengthSec || 60));
-    const pbw = this.scale.width - 40; this.progressBarBg.clear(); this.progressBarFill.clear(); this.progressBarBg.fillStyle(0x222222, 0.8); this.progressBarFill.fillStyle(0x66ccff, 1); this.progressBarFill.fillRect(20, 70, pbw * prog, 8);
+    if (this.chaseSM.getState() === CHASE_STATES.CHASED) {
+      const tLeft = this.chaseSM.getChaseTimeLeft();
+      const pct = Math.max(0, tLeft / this.cfg.chaseDuration);
+      const pulse = 0.5 + 0.5 * Math.sin(time * 0.01);
+      this.overlayGfx.lineStyle(6, 0xff0000, 0.4 + 0.4 * pulse);
+      this.overlayGfx.strokeRect(3, 3, this.scale.width - 6, this.scale.height - 6);
+      const bw = this.scale.width - 40;
+      this.countdownBarBg.fillStyle(0x333333, 0.9); this.countdownBarBg.fillRect(20, 50, bw, 10);
+      this.countdownBarFill.fillStyle(0xff2222, 1); this.countdownBarFill.fillRect(20, 50, bw * pct, 10);
+    }
 
     this.hitboxGfx.clear();
-    if (this._showHitboxes) { const hr = getHeroHitbox(this.hero); this.hitboxGfx.lineStyle(2, 0x00ff00, 1); this.hitboxGfx.strokeRect(hr.left, hr.top, hr.width, hr.height); active.forEach((v) => { const vr = getVehicleHitbox(v); const ox = Math.max(0, Math.min(hr.right, vr.right) - Math.max(hr.left, vr.left)); const oy = Math.max(0, Math.min(hr.bottom, vr.bottom) - Math.max(hr.top, vr.top)); const overlap = ox > 0 && oy > 0; this.hitboxGfx.lineStyle(2, overlap ? 0xff0000 : 0xffff00, 1); this.hitboxGfx.strokeRect(vr.left, vr.top, vr.width, vr.height); }); }
+    if (this._showHitboxes) {
+      const hr = getHeroHitbox(this.hero);
+      this.hitboxGfx.lineStyle(2, 0x00ff00, 1);
+      this.hitboxGfx.strokeRect(hr.left, hr.top, hr.width, hr.height);
+      active.forEach((v) => {
+        const vr = getVehicleHitbox(v);
+        const ox = Math.max(0, Math.min(hr.right, vr.right) - Math.max(hr.left, vr.left));
+        const oy = Math.max(0, Math.min(hr.bottom, vr.bottom) - Math.max(hr.top, vr.top));
+        const overlap = ox > 0 && oy > 0;
+        this.hitboxGfx.lineStyle(2, overlap ? 0xff0000 : 0xffff00, 1);
+        this.hitboxGfx.strokeRect(vr.left, vr.top, vr.width, vr.height);
+      });
+    }
+
+    // HUD: speedometer, nitro bar, gang gap bar
+    this._updateSpeedHUD();
+    this._updateGangGapIndicator(this._gangGap < Speed.GANG_GAP.warningThreshold);
 
     if (this.debugText.visible) {
       const st = this.chaseSM.getState(); const tLeft = Math.ceil(this.chaseSM.getChaseTimeLeft() / 100) / 10;
       const fps = Math.round(this.game.loop.actualFps || 0);
-      const parts = this.dustEmitter && this.dustEmitter.manager ? (this.dustEmitter.getAliveParticleCount ? this.dustEmitter.getAliveParticleCount() : 0) : 0;
+      const de = /** @type {any} */ (this.dustEmitter);
+      const parts = de ? (de.getAliveParticleCount ? de.getAliveParticleCount() : 0) : 0;
       this.debugText.setText(`L${this.level} ${st} Chase:${tLeft.toFixed(1)}s Prog:${Math.round(prog * 100)}%\nAnimQ:${this._animQuality} FPS:${fps} Dust:${parts}\nSpeed:${this._currentSpeedKmh.toFixed(1)} worldS:${this.scrollSpeed.toFixed(0)} gangG:${this._gangGap.toFixed(1)} safeS:${this.safeSpeed.toFixed(1)} nitro:${this._nitroActive}`);
     }
   }
+
   _toggleMute() {
     toggleMusicAndSfx();
     const st = loadSettings();
@@ -575,11 +981,13 @@ export default class GameScene extends Phaser.Scene {
     this._musicOn = st.music; this._sfxOn = st.sfx;
     if (this.sound) this.sound.mute = this._muted;
   }
+
   _togglePause() {
     if (this._levelComplete) return;
     this._paused = !this._paused;
     if (this._paused) this._showPauseOverlay(); else this._hidePauseOverlay();
   }
+
   _showPauseOverlay() {
     if (this._pauseOverlay) return;
     this._pauseOverlay = this.add.container(0, 0).setDepth(500);
@@ -605,7 +1013,9 @@ export default class GameScene extends Phaser.Scene {
     if (this.textures.exists(homeK)) mkBtn(homeK, 'Menu', 160, () => { this._hidePauseOverlay(); this.scene.start('MainMenuScene'); });
     else { const b = this.add.text(w / 2, h / 2 + 160, 'Menu', { fontSize: '24px', color: '#fff' }).setOrigin(0.5).setInteractive({ useHandCursor: true }); b.on('pointerdown', () => { this._hidePauseOverlay(); this.scene.start('MainMenuScene'); }); this._pauseOverlay.add(b); }
   }
+
   _hidePauseOverlay() { if (this._pauseOverlay) { this._pauseOverlay.destroy(); this._pauseOverlay = null; } }
+
   _playSfx(key, opts = {}) {
     try {
       if (this._muted) return;

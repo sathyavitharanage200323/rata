@@ -74,7 +74,7 @@ export function setupUIIconFallback(scene) {
     console.warn('[ui_icon] ' + key + ': no valid .png found - using placeholder (generated placeholder)');
     try {
       if (scene.textures.exists(key)) return;
-      const g = scene.make.graphics({ x: 0, y: 0, add: false });
+      const g = scene.make.graphics({ x: 0, y: 0 }, false);
       g.fillStyle(0x888888, 1);
       g.fillRect(0, 0, 32, 32);
       g.generateTexture(key, 32, 32);

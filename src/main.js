@@ -24,6 +24,7 @@ const config = {
 };
 
 const game = new Phaser.Game(config);
+window.__game = game;
 
 function hideLoadingMsg() {
   const el = document.getElementById('loading-msg');
@@ -41,6 +42,21 @@ window.addEventListener('unhandledrejection', (e) => {
   }
 });
 
+// Keep active scenes' main cameras matched to the game size. Phaser's CameraManager only
+// auto-resizes cameras it is still listening for, and scenes started later can miss that hook.
+game.scale.on('resize', (gameSize, baseSize) => {
+  const w = (baseSize && baseSize.width) || gameSize.width;
+  const h = (baseSize && baseSize.height) || gameSize.height;
+  try {
+    game.scene.getScenes(true).forEach((scene) => {
+      if (scene.cameras && scene.cameras.main) {
+        const cam = scene.cameras.main;
+        if (cam.width !== w || cam.height !== h) cam.setSize(w, h);
+      }
+    });
+  } catch (e) {}
+});
+
 function refreshScale() {
   try { game.scale.refresh(); } catch (e) {}
 }
@@ -50,13 +66,19 @@ document.addEventListener('webkitfullscreenchange', refreshScale);
 
 window.__rataToggleFullscreen = function () {
   const de = document.documentElement;
-  const isFs = de.fullscreenElement || de.webkitFullscreenElement;
+  const isFs = document.fullscreenElement || document.webkitFullscreenElement;
   if (!isFs) {
     const req = de.requestFullscreen || de.webkitRequestFullscreen;
-    if (req) req.call(de).catch(() => {});
+    if (req) {
+      const p = req.call(de);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
   } else {
-    const exit = de.exitFullscreen || de.webkitExitFullscreen;
-    if (exit) exit.call(de).catch(() => {});
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) {
+      const p = exit.call(document);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
   }
   setTimeout(refreshScale, 150);
 };

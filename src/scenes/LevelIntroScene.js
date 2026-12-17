@@ -54,8 +54,9 @@ export default class LevelIntroScene extends Phaser.Scene {
       this._introSkip = skip;
     }
 
-    this.scale.on('resize', () => { fit(); if (this._introHint) this._introHint.setPosition(this.scale.width / 2, this.scale.height - 60); if (this._introSkip) this._introSkip.setPosition(this.scale.width - 28, 28); }, this);
-    this.events.once('shutdown', () => this.scale.off('resize'));
+    const onResize = () => { fit(); if (this._introHint) this._introHint.setPosition(this.scale.width / 2, this.scale.height - 60); if (this._introSkip) this._introSkip.setPosition(this.scale.width - 28, 28); };
+    this.scale.on('resize', onResize);
+    this.events.once('shutdown', () => this.scale.off('resize', onResize));
 
     this.input.once('pointerdown', go);
     this.input.keyboard.once('keydown-SPACE', go);

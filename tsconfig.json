@@ -4,11 +4,13 @@
     "checkJs": true,
     "noEmit": true,
     "strict": false,
-    "esModuleInterop": true,
+    "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "indentStyle": "space",
-    "include": ["src"]
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "references": []
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
 }

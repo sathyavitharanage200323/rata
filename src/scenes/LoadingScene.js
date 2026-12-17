@@ -75,9 +75,18 @@ export default class LoadingScene extends Phaser.Scene {
     this.load.image("v_bicycle_goods_cart", "public/assets/rata_vehicle_png_assets/bicycle_goods_cart.png");
     this.load.image("v_hand_goods_cart", "public/assets/rata_vehicle_png_assets/hand_goods_cart.png");
     this.load.image("v_bullock_cart", "public/assets/rata_vehicle_png_assets/bullock_cart.png");
-    // shadow and dust (generated/kept from before)
+    // gang chase sprites and roadside environment props
+    this.load.image("gang_left", "assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_left.png");
+    this.load.image("gang_center", "assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_center.png");
+    this.load.image("gang_right", "assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_right.png");
+    this.load.image("flag_tree", "assets/traffic_chase_sprite_pack/environment/sri_lanka_flag_and_tree.png");
+    this.load.image("market_stall", "assets/traffic_chase_sprite_pack/environment/market_stall.png");
+    this.load.image("schoolchildren", "assets/traffic_chase_sprite_pack/environment/schoolchildren_sidewalk.png");
+    this.load.image("flower_strip", "assets/traffic_chase_sprite_pack/environment/flower_roadside_strip.png");
+    this.load.image("flag_awning", "assets/sri_lanka_traffic_game_assets/environment/sri_lanka_flag_and_awning.png");
+    this.load.image("sidewalk", "assets/sri_lanka_traffic_game_assets/environment/left_sidewalk_and_pedestrians.png");
+    // shadow_soft is code-generated on demand (GameScene._createShadowTexture) - no loader entry needed
     this.load.image("shadow", "assets/tuktuk_separate_sprites/vehicle/ground_shadow.png");
-    this.load.image("shadow_soft", "shadow_soft");
     // audio: only the ones that passed the probe (from registry)
     const audioAssets = this.registry.get("audioAssets") || {};
     AUDIO_KEYS.forEach((k) => { if (audioAssets[k]) this.load.audio(k, audioAssets[k]); });
@@ -171,14 +180,15 @@ export default class LoadingScene extends Phaser.Scene {
       if (this._tipText) this._tipText.setText(tips[this._tipIndex]);
     } });
 
+    this.scale.off("resize", this._onResizeLoading, this);
     this.scale.on("resize", this._onResizeLoading, this);
-    this.events.once("shutdown", () => this._clear());
+    this.events.once("shutdown", () => { this.scale.off("resize", this._onResizeLoading, this); this._clear(); });
   }
 
   _createTuktukTexture() {
     const key = "loading_tuktuk";
     if (this.textures.exists(key)) return key;
-    const g = this.make.graphics({ x: 0, y: 0, add: false });
+    const g = this.make.graphics({ x: 0, y: 0 }, false);
     g.fillStyle(0xff6600, 1);
     g.fillRect(-14, -10, 28, 20);
     g.fillStyle(0xffffff, 1);
@@ -190,6 +200,7 @@ export default class LoadingScene extends Phaser.Scene {
   }
 
   _onResizeLoading() {
+    if (!this.sys || !this.sys.isActive()) return;
     const w = this.scale.width, h = this.scale.height;
     if (this._dark) this._dark.setSize(w, h).setPosition(w / 2, h / 2);
     if (this._tipText) this._tipText.setPosition(w / 2, h - 36);
@@ -264,5 +275,8 @@ export default class LoadingScene extends Phaser.Scene {
     if (this._pctText) this._pctText.destroy();
     if (this._tuktuk) this._tuktuk.destroy();
     if (this._tipText) this._tipText.destroy();
+    this._bg = null; this._dark = null; this._frameG = null;
+    this._barBgG = null; this._barFillG = null; this._shimmerG = null;
+    this._pctText = null; this._tuktuk = null; this._tipText = null;
   }
 }
