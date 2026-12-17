@@ -156,6 +156,35 @@ export function inkButton(scene, container, x, y, w, h, label, onClick, opts = {
   return { g, text: t, hit };
 }
 
+// Comic-styled text added to a container (world-unit font size).
+export function comicText(scene, container, x, y, text, size, opts = {}) {
+  const style = {
+    fontFamily: opts.fontFamily || COMIC.fontDisplay,
+    fontSize: Math.round(size) + 'px',
+    color: opts.color || COMIC.inkHex,
+    fontStyle: opts.bold ? 'bold' : 'normal',
+    align: opts.align || 'center'
+  };
+  if (opts.wrap) style.wordWrap = { width: opts.wrap };
+  if (opts.letterSpacing) style.letterSpacing = opts.letterSpacing;
+  const t = scene.add.text(x, y, text, style).setOrigin(opts.ox ?? 0.5, opts.oy ?? 0.5);
+  container.add(t);
+  return t;
+}
+
+// Yellow caption-style button (used for BACK / SKIP / PLAY labels).
+export function captionButton(scene, container, x, y, w, h, label, onClick, opts = {}) {
+  const btn = inkButton(scene, container, x, y, w, h, label, onClick, {
+    fill: opts.disabled ? 0xded6c2 : COMIC.accentYellow,
+    fontSize: opts.fontSize ?? Math.max(12, Math.min(24, h * 0.62))
+  });
+  if (opts.disabled) {
+    btn.text.setAlpha(0.5);
+    btn.hit.disableInteractive();
+  }
+  return btn;
+}
+
 // Diagonal hatch lines clipped to a rectangle (locked / disabled panels).
 export function hatchFill(g, x, y, w, h, spacing = 14, color = COMIC.inkColor, alpha = 0.25) {
   g.lineStyle(2, color, alpha);

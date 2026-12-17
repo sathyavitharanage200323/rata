@@ -5,7 +5,7 @@ import { uiIconKey } from '../uiIcons.js';
 import { roundedRectPath, fitIcon } from '../uiDraw.js';
 import { COMIC } from '../config.js';
 import { isClassicMode } from '../ui/comic/ComicBook.js';
-import { speechBubble, captionBox, inkButton, burst, hatchFill } from '../ui/comic/comicDraw.js';
+import { speechBubble, captionBox, burst, hatchFill, comicText, captionButton } from '../ui/comic/comicDraw.js';
 
 const FONT_UI = "'Segoe UI', 'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 const FONT_TITLE = "'Noto Sans Sinhala', 'Iskoola Pota', 'Nirmala UI', 'Segoe UI', sans-serif";
@@ -744,32 +744,12 @@ export default class MainMenuScene extends Phaser.Scene {
   }
 
   _comicText(container, x, y, text, size, opts = {}) {
-    const comic = /** @type {any} */ (this._comic);
-    const style = {
-      fontFamily: opts.fontFamily || COMIC.fontDisplay,
-      fontSize: Math.round(size) + 'px',
-      color: opts.color || COMIC.inkHex,
-      fontStyle: opts.bold ? 'bold' : 'normal',
-      align: opts.align || 'center'
-    };
-    if (opts.wrap) style.wordWrap = { width: opts.wrap };
-    if (opts.letterSpacing) style.letterSpacing = opts.letterSpacing;
-    const t = comic.add.text(x, y, text, style).setOrigin(opts.ox ?? 0.5, opts.oy ?? 0.5);
-    container.add(t);
-    return t;
+    return comicText(/** @type {any} */ (this._comic), container, x, y, text, size, opts);
   }
 
   _comicCaptionButton(container, x, y, w, h, label, onClick, disabled = false) {
-    const comic = /** @type {any} */ (this._comic);
-    const btn = inkButton(comic, container, x, y, w, h, label, onClick ? () => { playUIClick(this); onClick(); } : undefined, {
-      fill: disabled ? 0xded6c2 : COMIC.accentYellow,
-      fontSize: Math.max(12, Math.min(24, h * 0.62))
-    });
-    if (disabled) {
-      btn.text.setAlpha(0.5);
-      btn.hit.disableInteractive();
-    }
-    return btn;
+    return captionButton(/** @type {any} */ (this._comic), container, x, y, w, h, label,
+      onClick ? () => { playUIClick(this); onClick(); } : undefined, { disabled });
   }
 
   _comicRow(container, x, y, w, label, getValue, onActivate) {

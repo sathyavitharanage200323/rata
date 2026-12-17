@@ -333,6 +333,8 @@ export class ComicBook {
     });
     await this._fadeOut(COMIC.gameplayFadeMs);
     this._hidden = true;
+    // stop rendering the book while the game runs (its camera stays faded out)
+    this.cam.setVisible(false);
     // ScenePlugin#launch exists at runtime but is missing from phaser.d.ts 3.90.
     /** @type {any} */ (this.scene.scene).launch(nextScene, data);
   }
@@ -340,6 +342,7 @@ export class ComicBook {
   // Reverse: the book fades back in still zoomed tight, then pulls back to the panel.
   async exitGameplay(panelId = 'gameover') {
     this._hidden = false;
+    this.cam.setVisible(true);
     await this._fadeIn(COMIC.gameplayFadeMs);
     await this.goTo(panelId, {
       duration: this.reduceMotion ? COMIC.reduceMotionMs : COMIC.goToDuration

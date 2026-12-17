@@ -129,18 +129,18 @@ async function main() {
     if (comicMenuCheck.missing.length) errors.push({ type: 'comic-check', text: 'Comic page content missing: ' + comicMenuCheck.missing.join(',') });
     if (!comicMenuCheck.glides.every(Boolean)) errors.push({ type: 'comic-check', text: 'ComicBook.goTo did not resolve: ' + JSON.stringify(comicMenuCheck.glides) });
 
-    // Main menu: Enter activates focused Play button
+    // Main menu: Enter activates the focused Play button
     await page.keyboard.press('Enter');
     await waitForScene(page, 'StoryScene', 8000);
     console.log('✓ StoryScene');
-
-    await page.keyboard.press('Space');
-    await waitForScene(page, 'LevelIntroScene', 8000);
-    console.log('✓ LevelIntroScene');
-    await sleep(900);
-    await page.keyboard.press('Space');
-
-    await waitForScene(page, 'GameScene', 10000);
+    await sleep(1200);
+    await page.keyboard.press('Space'); // advance to story panel 2
+    await sleep(1400);
+    const storyIndex = await page.evaluate(() => window.__game.scene.getScene('StoryScene')._comicIndex);
+    if (storyIndex !== 1) errors.push({ type: 'comic-check', text: 'Story panel did not advance (index ' + storyIndex + ')' });
+    // SKIP: the book zooms into the gameplay panel and hands off to the full-window game
+    await page.evaluate(() => window.__game.scene.getScene('StoryScene')._comicSkip());
+    await waitForScene(page, 'GameScene', 15000);
     await sleep(500);
     console.log('✓ GameScene active');
 
