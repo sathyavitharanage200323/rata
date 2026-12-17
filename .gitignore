@@ -2,3 +2,4 @@
 dist
 tests/output
 .DS_Store
+.netlify
