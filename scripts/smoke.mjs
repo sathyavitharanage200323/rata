@@ -399,6 +399,32 @@ async function main() {
     if (!retryHeat || retryHeat.heat !== 0 || retryHeat.locked) errors.push({ type: 'heat-check', text: 'Heat/lock not reset on retry: ' + JSON.stringify(retryHeat) });
     if (retryHeat && retryHeat.level !== 1) errors.push({ type: 'heat-check', text: 'Retry did not restart level 1: ' + JSON.stringify(retryHeat) });
 
+    // ---------------- Step 22: level-clear and ending panels ----------------
+    await page.evaluate(() => window.__game.scene.getScene('GameScene')._onLevelComplete());
+    await sleep(2800);
+    const levelClearCheck = await page.evaluate(() => {
+      const book = window.__comic;
+      return { content: !!book.getContent('levelclear'), current: book.currentId };
+    });
+    console.log('Level clear check:', JSON.stringify(levelClearCheck));
+    if (!levelClearCheck.content || levelClearCheck.current !== 'levelclear') {
+      errors.push({ type: 'comic-check', text: 'Level clear panel not shown: ' + JSON.stringify(levelClearCheck) });
+    }
+    await page.screenshot({ path: path.join(OUT_DIR, 'comic_levelclear.png') });
+
+    await page.evaluate(() => window.__game.scene.getScene('GameScene').scene.start('EndingScene', { finalScore: 1234 }));
+    await waitForScene(page, 'EndingScene', 8000);
+    await sleep(1800);
+    const endingCheck = await page.evaluate(() => {
+      const book = window.__comic;
+      return { content: !!book.getContent('ending'), current: book.currentId, active: window.__game.scene.isActive('EndingScene') };
+    });
+    console.log('Ending check:', JSON.stringify(endingCheck));
+    if (!endingCheck.content || !endingCheck.active) {
+      errors.push({ type: 'comic-check', text: 'Ending panel not shown: ' + JSON.stringify(endingCheck) });
+    }
+    await page.screenshot({ path: path.join(OUT_DIR, 'comic_ending.png') });
+
     const realErrors = errors.filter((e) => !isNoise(e.text));
     const realWarnings = warnings.filter((w) => !isNoise(w.text));
     const realFailed = failedRequests.filter((f) => !isNoise(f.url + ' ' + f.error));

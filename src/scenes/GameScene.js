@@ -16,7 +16,7 @@ import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
 import { createHeatSystem, HEAT_STATES, heatColor } from '../heat.js';
-import { halftoneFill } from '../ui/comic/comicDraw.js';
+import { halftoneFill, comicText, captionBox, captionButton } from '../ui/comic/comicDraw.js';
 
 const FONT_UI = "'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 
@@ -782,6 +782,8 @@ export default class GameScene extends Phaser.Scene {
     this.gangGroup.forEach((g) => g.setVisible(false));
     if (this.dustEmitter) this.dustEmitter.stop();
     this._score += LEVEL_COMPLETE_BONUS; this.scoreText.setText('Score: ' + this._score);
+    const book = this._comicBook();
+    if (book) { this._comicLevelComplete(book); return; }
     this.levelCompleteText.setText('LEVEL ' + this.level + ' COMPLETE!\n+' + LEVEL_COMPLETE_BONUS + '\nScore: ' + this._score).setVisible(true);
     const nextK = uiIconKey('next_mission');
     if (this.textures.exists(nextK)) {
@@ -796,6 +798,47 @@ export default class GameScene extends Phaser.Scene {
   _goNextLevel() {
     if (this.level >= 5) this.scene.start('EndingScene', { finalScore: this._score });
     else this.scene.start('LevelIntroScene', { level: this.level + 1 });
+  }
+
+  // ---------- comic level-clear panel (Step 22, phase 6) ----------
+
+  _comicBook() {
+    try {
+      const comic = /** @type {any} */ (this.scene.get('ComicScene'));
+      return comic && comic.book ? comic.book : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async _comicLevelComplete(book) {
+    this._comicBuildLevelClear(book);
+    // fade the frozen game to black, then hand the screen to the comic book
+    this.cameras.main.fadeOut(300, 0, 0, 0);
+    this.cameras.main.once('camerafadeoutcomplete', async () => {
+      this.cameras.main.setVisible(false);
+      await book.exitGameplay('levelclear');
+    });
+  }
+
+  _comicBuildLevelClear(book) {
+    const comic = /** @type {any} */ (this.scene.get('ComicScene'));
+    if (!comic || !comic.book) return;
+    const P = book.getPanel('levelclear');
+    if (!P) return;
+    const c = comic.add.container(P.x + P.w / 2, P.y + P.h / 2).setDepth(10);
+    book.attach('levelclear', c);
+    /** @type {string[]} */ this._comicPanelIds = ['levelclear'];
+    this.events.once('shutdown', () => {
+      (this._comicPanelIds || []).forEach((id) => book.detach(id));
+      this._comicPanelIds = [];
+    });
+
+    comicText(comic, c, 0, -P.h * 0.34, 'LEVEL CLEARED!', Math.round(P.h * 0.15), { color: '#e63946' });
+    captionBox(comic, c, -P.w * 0.4, -P.h * 0.06, P.w * 0.8, 44,
+      `SCORE ${this._score}  ·  LEVEL BONUS +${LEVEL_COMPLETE_BONUS}`, { fontSize: 19 });
+    comicText(comic, c, 0, P.h * 0.16, `LEVEL ${this.level} OF 5`, 18, { fontFamily: COMIC.fontCaption });
+    captionButton(comic, c, 0, P.h * 0.38, 220, 44, 'NEXT ▶', () => this._goNextLevel(), { fontSize: 22 });
   }
 
   _scheduleRoadTextureRefresh() {

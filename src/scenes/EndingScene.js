@@ -1,4 +1,7 @@
 import { loadSettings, toggleMusicAndSfx } from '../uiSettings.js';
+import { COMIC } from '../config.js';
+import { isClassicMode } from '../ui/comic/ComicBook.js';
+import { comicText, captionBox, captionButton } from '../ui/comic/comicDraw.js';
 
 export default class EndingScene extends Phaser.Scene {
   constructor() {
@@ -10,10 +13,7 @@ export default class EndingScene extends Phaser.Scene {
   }
 
   create() {
-    this.cameras.main.setBackgroundColor('#000000');
-    this._endBackdrop = this.add.image(this.scale.width / 2, this.scale.height / 2, 'end').setAlpha(0.35).setTint(0x333333).setDepth(-1);
-    this._endImg = this.add.image(this.scale.width / 2, this.scale.height / 2, 'end').setAlpha(0);
-
+    // Best score + completion persistence is shared by both flows.
     let best = 0;
     try {
       const b = localStorage.getItem('rata_best');
@@ -29,6 +29,22 @@ export default class EndingScene extends Phaser.Scene {
       localStorage.setItem('rata_maxlevel', '5');
       localStorage.setItem('rata_completed', 'true');
     } catch (e) { /* ignore */ }
+    this._best = best;
+    this._isNewBest = isNewBest;
+
+    if (isClassicMode()) this._createClassic();
+    else this._createComic();
+  }
+
+  // ---------------- classic flow (?classic=1) ----------------
+
+  _createClassic() {
+    this.cameras.main.setBackgroundColor('#000000');
+    this._endBackdrop = this.add.image(this.scale.width / 2, this.scale.height / 2, 'end').setAlpha(0.35).setTint(0x333333).setDepth(-1);
+    this._endImg = this.add.image(this.scale.width / 2, this.scale.height / 2, 'end').setAlpha(0);
+
+    const best = this._best;
+    const isNewBest = this._isNewBest;
 
     this._endTitle = this.add.text(this.scale.width / 2, this.scale.height * 0.18, 'THE END', {
       fontSize: '56px', color: '#ffffff', stroke: '#000000', strokeThickness: 8
@@ -121,5 +137,55 @@ export default class EndingScene extends Phaser.Scene {
 
     this.scale.on('resize', layoutEndUI, this);
     this.events.once('shutdown', () => this.scale.off('resize', layoutEndUI, this));
+  }
+
+  // ---------------- comic ending panel (Step 22, phase 6) ----------------
+
+  _createComic() {
+    this._comic = /** @type {any} */ (this.scene.get('ComicScene'));
+    if (this._comic.book) {
+      this._comicReady();
+    } else {
+      this._comic.events.once('create', () => this._comicReady());
+      // ScenePlugin#launch exists at runtime but is missing from phaser.d.ts 3.90
+      /** @type {any} */ (this.scene).launch('ComicScene');
+    }
+  }
+
+  _comicReady() {
+    const comic = this._comic;
+    const book = comic.book;
+    if (!book) return;
+    this._book = book;
+    const P = book.getPanel('ending');
+    const c = comic.add.container(P.x + P.w / 2, P.y + P.h / 2).setDepth(10);
+    book.attach('ending', c);
+    this.events.once('shutdown', () => book.detach('ending'));
+
+    comicText(comic, c, 0, -P.h * 0.4, 'THE END', Math.round(P.h * 0.12), { color: '#e63946' });
+    if (this.textures.exists('end')) {
+      const src = this.textures.get('end').getSourceImage();
+      if (src && src.width && src.height) {
+        const img = comic.add.image(0, -P.h * 0.06, 'end');
+        img.setScale(Math.min((P.w * 0.78) / src.width, (P.h * 0.42) / src.height));
+        c.add(img);
+      }
+    }
+    const scoreLine = `FINAL SCORE ${this.finalScore}  ·  BEST ${this._best}${this._isNewBest ? '  ·  NEW!' : ''}`;
+    captionBox(comic, c, -P.w * 0.42, P.h * 0.16, P.w * 0.84, 42, scoreLine, { fontSize: 18 });
+    captionButton(comic, c, -P.w * 0.18, P.h * 0.38, 200, 38, 'PLAY AGAIN', () => this.scene.start('LevelIntroScene', { level: 1 }), { fontSize: 18 });
+    captionButton(comic, c, P.w * 0.18, P.h * 0.38, 200, 38, 'MENU', () => this.scene.start('MainMenuScene'), { fontSize: 18 });
+
+    // Make sure the book is showing, then glide to the final panel.
+    if (book.cam.visible) book.goTo('ending');
+    else book.exitGameplay('ending');
+
+    const canClick = { v: false };
+    this.time.delayedCall(600, () => { canClick.v = true; });
+    this.input.keyboard.on('keydown-R', () => { if (canClick.v) this.scene.start('LevelIntroScene', { level: 1 }); });
+    this.input.keyboard.on('keydown-ENTER', () => { if (canClick.v) this.scene.start('LevelIntroScene', { level: 1 }); });
+    this.input.keyboard.on('keydown-ESC', () => { if (canClick.v) this.scene.start('MainMenuScene'); });
+    this.input.keyboard.on('keydown-M', () => { toggleMusicAndSfx(); const s = loadSettings(); if (this.sound) this.sound.mute = !(s.music && s.sfx); });
+    this.input.keyboard.on('keydown-F', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
   }
 }
