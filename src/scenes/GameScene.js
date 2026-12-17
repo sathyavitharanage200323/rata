@@ -712,6 +712,11 @@ export default class GameScene extends Phaser.Scene {
     this._levelComplete = true; this._frozen = true;
     if (this._spawnTimer) this._spawnTimer.paused = true;
     this._onHeatRunEnd();
+    // persist progression so Continue / the level select unlock the next level
+    try {
+      const cur = parseInt(localStorage.getItem('rata_maxlevel') || '1', 10) || 1;
+      if (this.level + 1 > cur) localStorage.setItem('rata_maxlevel', String(Math.min(5, this.level + 1)));
+    } catch (e) {}
     this.chaseSM.setGameOver();
     try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch (e) {}
     this._stopNitroSound();

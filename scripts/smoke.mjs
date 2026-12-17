@@ -115,6 +115,20 @@ async function main() {
     console.log('✓ LoadingScene -> comic cover -> MainMenuScene');
     await sleep(400);
 
+    // Comic menu + level-select page are built inside ComicScene, and camera glides resolve.
+    const comicMenuCheck = await page.evaluate(async () => {
+      const book = window.__comic;
+      const ids = ['menu', 'levels', 'settings', 'credits', 'level1', 'level2', 'level3', 'level4', 'level5', 'levelsBack'];
+      const missing = ids.filter((id) => !book.getContent(id));
+      const a = await book.goTo('menu', { duration: 60 });
+      const b = await book.goTo('levels', { duration: 60 });
+      const c = await book.goTo('menu', { duration: 60 });
+      return { missing, glides: [a, b, c] };
+    });
+    console.log('Comic menu check:', JSON.stringify(comicMenuCheck));
+    if (comicMenuCheck.missing.length) errors.push({ type: 'comic-check', text: 'Comic page content missing: ' + comicMenuCheck.missing.join(',') });
+    if (!comicMenuCheck.glides.every(Boolean)) errors.push({ type: 'comic-check', text: 'ComicBook.goTo did not resolve: ' + JSON.stringify(comicMenuCheck.glides) });
+
     // Main menu: Enter activates focused Play button
     await page.keyboard.press('Enter');
     await waitForScene(page, 'StoryScene', 8000);

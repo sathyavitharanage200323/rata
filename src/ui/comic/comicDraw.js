@@ -156,6 +156,25 @@ export function inkButton(scene, container, x, y, w, h, label, onClick, opts = {
   return { g, text: t, hit };
 }
 
+// Diagonal hatch lines clipped to a rectangle (locked / disabled panels).
+export function hatchFill(g, x, y, w, h, spacing = 14, color = COMIC.inkColor, alpha = 0.25) {
+  g.lineStyle(2, color, alpha);
+  for (let off = -h; off < w; off += spacing) {
+    let x1 = x + off;
+    let y1 = y;
+    let x2 = x + off + h;
+    let y2 = y + h;
+    if (x1 < x) { y1 += x - x1; x1 = x; }
+    if (x2 > x + w) { y2 -= x2 - (x + w); x2 = x + w; }
+    if (x2 > x1) {
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.strokePath();
+    }
+  }
+}
+
 // Load the display + Sinhala fonts through the CSS Font Loading API.
 // Never rejects: falls back to whatever is available after the timeout.
 export function loadComicFonts(timeoutMs = COMIC.fontTimeoutMs) {

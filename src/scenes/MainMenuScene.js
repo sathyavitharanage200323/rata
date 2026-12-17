@@ -5,7 +5,7 @@ import { uiIconKey } from '../uiIcons.js';
 import { roundedRectPath, fitIcon } from '../uiDraw.js';
 import { COMIC } from '../config.js';
 import { isClassicMode } from '../ui/comic/ComicBook.js';
-import { speechBubble, captionBox, inkButton } from '../ui/comic/comicDraw.js';
+import { speechBubble, captionBox, inkButton, burst, hatchFill } from '../ui/comic/comicDraw.js';
 
 const FONT_UI = "'Segoe UI', 'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 const FONT_TITLE = "'Noto Sans Sinhala', 'Iskoola Pota', 'Nirmala UI', 'Segoe UI', sans-serif";
@@ -603,17 +603,15 @@ export default class MainMenuScene extends Phaser.Scene {
     this._comicCaptionButton(this._comicHowToCard, 0, MH * 0.2, 190, 36, 'CLOSE', () => this._comicHowTo());
     menuC.add(this._comicHowToCard);
 
-    // ----- LEVELS panel -----
+    // ----- LEVELS panel (teaser for the level-select page) -----
     const levelsC = this._comicAddPanel('levels');
     const LP = book.getPanel('levels');
-    this._comicText(levelsC, 0, -LP.h * 0.36, 'LEVELS', 34);
-    const saved = this._savedLevel();
-    for (let i = 1; i <= 5; i++) {
-      const locked = i > saved;
-      this._comicCaptionButton(levelsC, 0, -LP.h * 0.18 + (i - 1) * 30, 380, 26,
-        'LEVEL ' + i + (locked ? ' - LOCKED' : ''), locked ? null : () => this._comicStartLevel(i), locked);
-    }
+    this._comicText(levelsC, 0, -LP.h * 0.32, 'LEVELS', 34);
+    this._comicText(levelsC, 0, -LP.h * 0.04, '5 chapters of the Rata comic', 15, { fontFamily: COMIC.fontCaption });
+    this._comicCaptionButton(levelsC, 0, LP.h * 0.16, 320, 40, 'OPEN LEVEL SELECT', () => this._comicTravel('level1'));
     this._comicBack(levelsC, LP.h * 0.4);
+
+    this._buildComicLevelSelect();
 
     // ----- SETTINGS / AUDIO panel -----
     const setC = this._comicAddPanel('settings');
@@ -674,8 +672,70 @@ export default class MainMenuScene extends Phaser.Scene {
     this._comicBack(credC, CP.h * 0.4);
   }
 
-  _comicAddPanel(id) {
+  // Level-select page (page 3): one big panel per level, locked ones stamped.
+  _buildComicLevelSelect() {
     const comic = /** @type {any} */ (this._comic);
+    const book = this._book;
+    const saved = this._savedLevel();
+    for (let i = 1; i <= 5; i++) {
+      const id = 'level' + i;
+      const c = this._comicAddPanel(id);
+      const P = book.getPanel(id);
+      const locked = i > saved;
+
+      const key = 'level' + i;
+      if (this.textures.exists(key)) {
+        const src = this.textures.get(key).getSourceImage();
+        if (src && src.width && src.height) {
+          const img = comic.add.image(0, -P.h * 0.06, key);
+          img.setScale(Math.min((P.w * 0.86) / src.width, (P.h * 0.64) / src.height));
+          if (locked) img.setTint(0x6b6b6b).setAlpha(0.55);
+          c.add(img);
+        }
+      }
+
+      // level number badge
+      const badge = comic.add.container(-P.w * 0.37, -P.h * 0.33);
+      burst(comic, badge, 0, 0, 46, 28, 8, String(i), {
+        fill: locked ? 0x9a9284 : COMIC.accentRed, fontSize: 40, color: '#ffffff', border: 4
+      });
+      c.add(badge);
+
+      if (locked) {
+        const hatch = comic.add.graphics();
+        hatchFill(hatch, -P.w * 0.46, -P.h * 0.38, P.w * 0.92, P.h * 0.74, 30, COMIC.inkColor, 0.18);
+        c.add(hatch);
+        const stamp = comic.add.container(0, P.h * 0.06).setAngle(-8);
+        const sg = comic.add.graphics();
+        sg.lineStyle(4, COMIC.accentRed, 0.9);
+        sg.strokeRect(-P.w * 0.31, -32, P.w * 0.62, 64);
+        const st = comic.add.text(0, 0, 'TO BE CONTINUED...', {
+          fontFamily: COMIC.fontDisplay, fontSize: '28px', color: '#e63946'
+        }).setOrigin(0.5);
+        stamp.add([sg, st]);
+        c.add(stamp);
+        const hit = comic.add.rectangle(0, 0, P.w * 0.9, P.h * 0.8, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+        hit.on('pointerdown', () => {
+          playUIClick(this);
+          this.tweens.add({ targets: stamp, angle: { from: -8, to: -3 }, scale: { from: 1, to: 1.07 }, duration: 130, yoyo: true });
+        });
+        c.add(hit);
+      } else {
+        this._comicCaptionButton(c, 0, P.h * 0.31, 210, 42, 'PLAY ▶', () => this._comicStartLevel(i));
+        const hit = comic.add.rectangle(0, 0, P.w * 0.9, P.h * 0.8, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+        hit.on('pointerdown', () => this._comicStartLevel(i));
+        c.add(hit);
+      }
+    }
+
+    // back panel
+    const backC = this._comicAddPanel('levelsBack');
+    const BP = book.getPanel('levelsBack');
+    this._comicText(backC, 0, -BP.h * 0.2, 'BACK TO MENU', 26);
+    this._comicCaptionButton(backC, 0, BP.h * 0.2, 230, 38, '◀ BACK', () => this._comicTravel('menu'));
+  }
+
+  _comicAddPanel(id) {    const comic = /** @type {any} */ (this._comic);
     const P = this._book.getPanel(id);
     const c = comic.add.container(P.x + P.w / 2, P.y + P.h / 2).setDepth(10);
     this._book.attach(id, c);
@@ -758,15 +818,20 @@ export default class MainMenuScene extends Phaser.Scene {
   }
 
   _comicCyclePanel(dir) {
-    const order = ['menu', 'levels', 'settings', 'credits'];
+    const onLevels = /^level/.test(this._currentPanel || '');
+    const order = onLevels
+      ? ['level1', 'level2', 'level3', 'level4', 'level5', 'levelsBack']
+      : ['menu', 'levels', 'settings', 'credits'];
     let i = Math.max(0, order.indexOf(this._currentPanel || 'menu'));
     i = (i + dir + order.length) % order.length;
     this._comicTravel(order[i]);
   }
 
   _comicPrimary() {
-    if (this._currentPanel === 'menu') this._comicPlay();
-    else if (this._currentPanel === 'levels') this._comicStartLevel(this._savedLevel());
+    const panel = this._currentPanel || 'menu';
+    if (panel === 'menu') this._comicPlay();
+    else if (panel === 'levels') this._comicTravel('level1');
+    else if (/^level\d$/.test(panel)) this._comicStartLevel(parseInt(panel.slice(5), 10));
     else this._comicTravel('menu');
   }
 
