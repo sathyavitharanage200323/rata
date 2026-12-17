@@ -170,6 +170,20 @@ async function main() {
       if (!initialCheck[k]) errors.push({ type: 'scene-check', text: `GameScene check failed: ${k}` });
     }
 
+    // Audio: every sound key must be a real loaded file (not a generated placeholder)
+    const audioCheck = await page.evaluate(() => {
+      const g = window.__game;
+      const keys = ['engine_loop', 'horn', 'crash', 'gang_siren', 'level_complete', 'escaped', 'ui_click', 'music_main', 'nitro_boost'];
+      const s = g.scene.getScene('GameScene');
+      return {
+        missing: keys.filter((k) => !g.cache.audio.exists(k)),
+        engineSound: !!(s && s._engineSound),
+      };
+    });
+    console.log('Audio check:', JSON.stringify(audioCheck));
+    if (audioCheck.missing.length) errors.push({ type: 'audio-check', text: 'Missing audio: ' + audioCheck.missing.join(', ') });
+    if (!audioCheck.engineSound) errors.push({ type: 'audio-check', text: 'Engine loop sound not started' });
+
     // Play a bit: hold gas, change lanes, pause/resume
     await page.keyboard.down('KeyW');
     await sleep(1500);

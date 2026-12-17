@@ -277,6 +277,11 @@ export default class GameScene extends Phaser.Scene {
     this.input.keyboard.on('keyup-UP', () => this._accelerating = false);
     this.input.keyboard.on('keyup-SHIFT', () => this._nitroActive = false);
     this.input.keyboard.on('keyup-S', () => this._braking = false);
+    // Horn (tuk-tuk peep)
+    this.input.keyboard.on('keydown-SPACE', () => this._playSfx('horn', { volume: 0.5 }));
+
+    // Engine loop follows the displayed speed (rate + volume).
+    this._startEngineSound();
 
     // Multi-touch: swipe on left half for lane change, hold on right half for GAS
     this.input.on('pointerdown', (p) => {
@@ -299,7 +304,7 @@ export default class GameScene extends Phaser.Scene {
     this._inputIgnoredUntil = this.time.now + 1500; // 1.5s get-ready delay
     this.scale.on('resize', this._onResize, this);
     this.time.delayedCall(SPAWN_START_DELAY_MS, () => { this._spawnTimer = this.time.addEvent({ delay: this._currentSpawnInterval, loop: true, callback: () => { if (!this._spawnPaused && !this._frozen && !this._levelComplete && !this._paused) this.spawnTrafficRow(); } }); });
-    this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
+    this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._stopEngineSound(); this._cleanupAll(); });
     this.events.once('destroy', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
   }
 
@@ -757,6 +762,7 @@ export default class GameScene extends Phaser.Scene {
     this._onHeatRunEnd();
     try { if (this.sound) this.sound.stopByKey('gang_siren'); } catch(e) {}
     this._stopNitroSound();
+    this._stopEngineSound();
     this._playSfx('crash');
     this.gangGroup.forEach((g) => g.setVisible(false));
     if (this.dustEmitter) this.dustEmitter.stop();
@@ -769,6 +775,7 @@ export default class GameScene extends Phaser.Scene {
     if (this._levelComplete) return;
     this._levelComplete = true; this._frozen = true;
     if (this._spawnTimer) this._spawnTimer.paused = true;
+    this._stopEngineSound();
     this._onHeatRunEnd();
     // persist progression so Continue / the level select unlock the next level
     try {
@@ -1384,6 +1391,7 @@ export default class GameScene extends Phaser.Scene {
     this._updateHeatEffects(time);
     this._updateSpeedHUD(time);
     this._updateGangGapIndicator(this._gangGap < Speed.GANG_GAP.warningThreshold);
+    this._updateEngineSound();
 
     if (this.debugText.visible) {
       const st = this.chaseSM.getState(); const tLeft = Math.ceil(this.chaseSM.getChaseTimeLeft() / 100) / 10;
@@ -1528,9 +1536,11 @@ export default class GameScene extends Phaser.Scene {
       this._nitroActive = false;
       this._swipeStart = null;
       this._stopNitroSound();
+      this._stopEngineSound();
       this._showPauseOverlay();
     } else {
       this._hidePauseOverlay();
+      this._startEngineSound();
     }
   }
 
@@ -1601,5 +1611,32 @@ export default class GameScene extends Phaser.Scene {
         this.sound.play(key, opts);
       }
     } catch (e) {}
+  }
+
+  // Engine loop: pitch and volume follow the displayed speed.
+  _startEngineSound() {
+    try {
+      if (this._engineSound) return;
+      if (!this.sound || !this.cache.audio.exists('engine_loop')) return;
+      this._engineSound = this.sound.add('engine_loop', { loop: true, volume: 0 });
+      this._engineSound.play();
+    } catch (e) { this._engineSound = null; }
+  }
+
+  _updateEngineSound() {
+    if (!this._engineSound) return;
+    try {
+      const range = Math.max(1, this.nitroTopSpeed - this.idleSpeed);
+      const norm = Phaser.Math.Clamp((this._currentSpeedKmh - this.idleSpeed) / range, 0, 1);
+      this._engineSound.setRate(0.75 + norm * 0.9);
+      this._engineSound.setVolume(this._muted ? 0 : 0.1 + norm * 0.14);
+    } catch (e) {}
+  }
+
+  _stopEngineSound() {
+    try {
+      if (this._engineSound) { this._engineSound.stop(); this._engineSound.destroy(); }
+    } catch (e) {}
+    this._engineSound = null;
   }
 }

@@ -138,7 +138,7 @@ export const HERO_BOUNCE_BASE_HZ = 4;
 export const DUST_MAX_PARTICLES = 20;
 export const SPAWN_START_DELAY_MS = 1500;
 export const SPAWN_INTERVAL_VARIATION = 0.2;
-export const AUDIO_KEYS = ['engine_loop', 'horn', 'crash', 'gang_siren', 'level_complete', 'escaped', 'ui_click', 'music_main'];
+export const AUDIO_KEYS = ['engine_loop', 'horn', 'crash', 'gang_siren', 'level_complete', 'escaped', 'ui_click', 'music_main', 'nitro_boost'];
 
 // Old boost values moved here for reference (removed from active gameplay)
 export const OLD_BOOST = {
