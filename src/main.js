@@ -10,11 +10,21 @@ import GameScene from './scenes/GameScene.js';
 import GameOverScene from './scenes/GameOverScene.js';
 import EndingScene from './scenes/EndingScene.js';
 
+// Size from the visual viewport when available (mobile address bars, safe areas).
+function viewportSize() {
+  const vv = window.visualViewport;
+  const w = Math.round((vv && vv.width) || window.innerWidth || GAME_WIDTH);
+  const h = Math.round((vv && vv.height) || window.innerHeight || GAME_HEIGHT);
+  return { w: Math.max(1, w), h: Math.max(1, h) };
+}
+
+const initialSize = viewportSize();
+
 const config = {
   type: Phaser.AUTO,
   parent: 'app',
-  width: window.innerWidth || GAME_WIDTH,
-  height: window.innerHeight || GAME_HEIGHT,
+  width: initialSize.w,
+  height: initialSize.h,
   backgroundColor: '#000000',
   scale: {
     mode: Phaser.Scale.RESIZE,
@@ -58,12 +68,52 @@ game.scale.on('resize', (gameSize, baseSize) => {
   } catch (e) {}
 });
 
+// Friendly panel when the window is too small to play.
+function updateSizeWarning() {
+  const el = document.getElementById('size-warning');
+  if (!el) return;
+  const { w, h } = viewportSize();
+  el.style.display = Math.min(w, h) < 320 ? 'flex' : 'none';
+}
+updateSizeWarning();
+
 function refreshScale() {
   try { game.scale.refresh(); } catch (e) {}
+  updateSizeWarning();
 }
 window.addEventListener('resize', refreshScale);
+// iOS needs a moment after rotation before the new size is stable.
+window.addEventListener('orientationchange', () => setTimeout(refreshScale, 150));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', refreshScale);
 document.addEventListener('fullscreenchange', refreshScale);
 document.addEventListener('webkitfullscreenchange', refreshScale);
+
+// Block context menu, pinch zoom and double-tap zoom.
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+['gesturestart', 'gesturechange', 'gestureend'].forEach((name) => {
+  document.addEventListener(name, (e) => e.preventDefault());
+});
+let lastTouchEnd = 0;
+document.addEventListener('touchend', (e) => {
+  const now = Date.now();
+  if (now - lastTouchEnd < 300) e.preventDefault();
+  lastTouchEnd = now;
+}, { passive: false });
+
+// Audio lifecycle: resume the WebAudio context on the first tap and whenever the
+// tab comes back. The mute setting is untouched (Phaser's sound.mute handles it).
+function resumeAudio() {
+  try {
+    const snd = /** @type {any} */ (game.sound);
+    if (!snd) return;
+    if (snd.locked && typeof snd.unlock === 'function') snd.unlock();
+    const ctx = snd.context;
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') ctx.resume();
+  } catch (e) {}
+}
+document.addEventListener('pointerdown', resumeAudio);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeAudio(); });
+window.addEventListener('focus', resumeAudio);
 
 window.__rataToggleFullscreen = function () {
   const de = document.documentElement;

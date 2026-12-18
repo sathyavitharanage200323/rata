@@ -6,6 +6,9 @@ import { roundedRectPath, fitIcon } from '../uiDraw.js';
 import { COMIC } from '../config.js';
 import { isClassicMode } from '../ui/comic/ComicBook.js';
 import { speechBubble, captionBox, burst, hatchFill, comicText, captionButton } from '../ui/comic/comicDraw.js';
+import { cycleQualityMode, qualityMode } from '../quality.js';
+import { isButtonsMode, setControlsMode } from '../touchControls.js';
+import { canFullscreen, isIOS, isStandalone } from '../device.js';
 
 const FONT_UI = "'Segoe UI', 'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 const FONT_TITLE = "'Noto Sans Sinhala', 'Iskoola Pota', 'Nirmala UI', 'Segoe UI', sans-serif";
@@ -416,6 +419,9 @@ export default class MainMenuScene extends Phaser.Scene {
       mkChip('si', '?????', contentX + 150);
       y += 48;
       if (lang === 'si') addText('Sinhala text will be added in a later update.', { fontSize: '16px', color: '#aaaaaa' });
+      addRow('settings', 'Quality', qualityMode().toUpperCase(), () => { cycleQualityMode(); this._rebuildPanel(); });
+      addRow('play', 'Controls', isButtonsMode() ? 'Buttons' : 'Swipe', () => { setControlsMode(isButtonsMode() ? 'swipe' : 'buttons'); this._rebuildPanel(); });
+      if (canFullscreen()) addRow('race_flag', 'Fullscreen', 'Tap', () => { if (window.__rataToggleFullscreen) window.__rataToggleFullscreen(); });
     } else if (kind === 'information') {
       addText('Rata (Tuk-Tuk Escape)', { fontSize: '26px', color: '#ffd54f' });
       addText('Version 0.1.0', { fontSize: '18px', color: '#cccccc' });
@@ -595,6 +601,14 @@ export default class MainMenuScene extends Phaser.Scene {
     by += 54;
     this._comicCaptionButton(menuC, 0, by, 330, 44, 'GARAGE - COMING SOON', null, true);
 
+    // One-time iOS hint: real fullscreen only works from the home screen.
+    try {
+      if (isIOS() && !isStandalone() && !localStorage.getItem('rata_ios_hint')) {
+        localStorage.setItem('rata_ios_hint', '1');
+        this._comicText(menuC, 0, MH * 0.44, 'Add to Home Screen for full screen', 13, { fontFamily: COMIC.fontCaption, color: '#666666' });
+      }
+    } catch (e) { /* ignore */ }
+
     // How to play card (toggled over the menu panel)
     this._comicHowToCard = comic.add.container(0, 0).setVisible(false);
     captionBox(comic, this._comicHowToCard, -MW * 0.42, -MH * 0.34, MW * 0.84, MH * 0.62,
@@ -645,9 +659,17 @@ export default class MainMenuScene extends Phaser.Scene {
       const s = loadSettings();
       setLang(s.lang === 'si' ? 'en' : 'si');
     }); ry += gap;
-    this._comicRow(setC, 0, ry, rowW, 'FULLSCREEN', () => 'TAP', () => {
-      if (window.__rataToggleFullscreen) window.__rataToggleFullscreen();
-    });
+    this._comicRow(setC, 0, ry, rowW, 'QUALITY', () => qualityMode().toUpperCase(), () => {
+      cycleQualityMode();
+    }); ry += gap;
+    this._comicRow(setC, 0, ry, rowW, 'CONTROLS', () => isButtonsMode() ? 'BUTTONS' : 'SWIPE', () => {
+      setControlsMode(isButtonsMode() ? 'swipe' : 'buttons');
+    }); ry += gap;
+    if (canFullscreen()) {
+      this._comicRow(setC, 0, ry, rowW, 'FULLSCREEN', () => 'TAP', () => {
+        if (window.__rataToggleFullscreen) window.__rataToggleFullscreen();
+      });
+    }
     this._comicBack(setC, SP.h * 0.4);
 
     // ----- BEST SCORE / CREDITS panel -----

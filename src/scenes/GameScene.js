@@ -17,6 +17,9 @@ import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
 import { createHeatSystem, HEAT_STATES, heatColor } from '../heat.js';
 import { halftoneFill, comicText, captionBox, captionButton } from '../ui/comic/comicDraw.js';
+import { createTouchControls } from '../touchControls.js';
+import { isTouchDevice } from '../device.js';
+import { qualityCaps, createQualityMonitor } from '../quality.js';
 
 const FONT_UI = "'Noto Sans Sinhala', 'Nirmala UI', Arial, sans-serif";
 
@@ -72,6 +75,9 @@ export default class GameScene extends Phaser.Scene {
     this._animQuality = ANIMATION_QUALITY || 'high';
     this._debugMode = new URLSearchParams(window.location.search).get('debug') === '1';
     this._paused = false;
+    this._touch = null;
+    this._qualityCaps = qualityCaps();
+    this._qualityMonitor = createQualityMonitor();
     // Heat system state (Step 20) - reset on every level start / retry / play again
     this._heat = createHeatSystem(this.cfg.heatMul ?? 1);
     this._heatStatusUntil = 0;
@@ -162,6 +168,7 @@ export default class GameScene extends Phaser.Scene {
       this.dustEmitter = this.add.particles(0, 0, 'dust_tex', { speed: { min: 10, max: 30 }, angle: { min: 200, max: 340 }, scale: { start: 0.4, end: 0 }, alpha: { start: 0.5, end: 0 }, lifespan: 400, frequency: 120, maxParticles: DUST_MAX_PARTICLES });
       this.dustEmitter.setDepth(4); this.dustEmitter.stop();
     } else { this.dustEmitter = null; }
+    this._baseDustFreq = this.dustEmitter ? this.dustEmitter.frequency : 0;
 
     // Engine smoke / red steam (Step 20), generated texture and capped particle count.
     if (this.textures.exists('smoke_puff')) {
@@ -253,20 +260,43 @@ export default class GameScene extends Phaser.Scene {
     this._startEngineSound();
     this._startGameMusic();
 
-    // Multi-touch: swipe on left half for lane change, hold on right half for GAS
+    // Touch controls (touch devices only): big hold buttons + optional lane buttons.
+    this._touch = createTouchControls(this, {
+      onGas: (on) => { this._accelerating = on; },
+      onBrake: (on) => { this._braking = on; },
+      onNitro: (on) => { this._nitroActive = on; },
+      onLane: (dir) => this._queueLane(dir),
+      onPause: () => this._togglePause()
+    });
+    if (this._touch) {
+      // Multi-touch: holding GAS while swiping needs at least 3 pointers.
+      try { /** @type {any} */ (this.input).addPointer(2); } catch (e) {}
+    }
+
+    // Swipe to change lanes (anywhere on the road, 30px, horizontal-dominant).
     this.input.on('pointerdown', (p) => {
+      if (this._touch && this._touch.hitTest(p.x, p.y)) return;
       this._swipeStart = { x: p.x, y: p.y };
-      if (p.x > this.scale.width / 2) { this._accelerating = true; }
+      // Mouse/pen fallback keeps the old right-half hold-to-gas when there are no touch buttons.
+      if (!this._touch && p.x > this.scale.width / 2) { this._accelerating = true; }
     });
     this.input.on('pointerup', (p) => {
-      if (p.x > this.scale.width / 2) { this._accelerating = false; }
+      if (!this._touch && p.x > this.scale.width / 2) { this._accelerating = false; }
       if (!this._swipeStart) return;
       const dx = p.x - this._swipeStart.x;
-      if (Math.abs(dx) >= SWIPE_MIN_PX && p.x < this.scale.width / 2) {
+      const dy = p.y - this._swipeStart.y;
+      const threshold = this._touch ? 30 : SWIPE_MIN_PX;
+      if (Math.abs(dx) >= threshold && Math.abs(dx) > Math.abs(dy)) {
         this._queueLane(dx > 0 ? 1 : -1);
       }
       this._swipeStart = null;
     });
+
+    // Auto-pause when the tab is hidden or the window loses focus.
+    this._onVisibility = () => { if (document.hidden) this._autoPause(); };
+    this._onBlur = () => this._autoPause();
+    document.addEventListener('visibilitychange', this._onVisibility);
+    window.addEventListener('blur', this._onBlur);
 
     // Initialize HUD: speedometer, nitro bar, gang gap indicator
     this._initSpeedHUD();
@@ -274,8 +304,31 @@ export default class GameScene extends Phaser.Scene {
     this._inputIgnoredUntil = this.time.now + 1500; // 1.5s get-ready delay
     this.scale.on('resize', this._onResize, this);
     this.time.delayedCall(SPAWN_START_DELAY_MS, () => { this._spawnTimer = this.time.addEvent({ delay: this._currentSpawnInterval, loop: true, callback: () => { if (!this._spawnPaused && !this._frozen && !this._levelComplete && !this._paused) this.spawnTrafficRow(); } }); });
-    this.events.once('shutdown', () => { this.scale.off('resize', this._onResize, this); this._stopEngineSound(); this._stopGameMusic(); this._cleanupAll(); });
+    this.events.once('shutdown', () => {
+      this.scale.off('resize', this._onResize, this);
+      document.removeEventListener('visibilitychange', this._onVisibility);
+      window.removeEventListener('blur', this._onBlur);
+      if (this._touch) { this._touch.destroy(); this._touch = null; }
+      this._stopEngineSound(); this._stopGameMusic(); this._cleanupAll();
+    });
     this.events.once('destroy', () => { this.scale.off('resize', this._onResize, this); this._cleanupAll(); });
+  }
+
+  _autoPause() {
+    if (this._paused || this._levelComplete || this._frozen || !this.sys.isActive()) return;
+    this._togglePause();
+  }
+
+  // Apply the current quality caps (vehicle count, particles, shadows).
+  _applyQualityCaps() {
+    this._qualityCaps = qualityCaps();
+    const caps = this._qualityCaps;
+    if (this.dustEmitter && this._baseDustFreq) {
+      try { this.dustEmitter.frequency = Math.round(this._baseDustFreq / Math.max(0.25, caps.particleScale)); } catch (e) {}
+    }
+    if (this.trafficGroup) {
+      this.trafficGroup.getChildren().forEach((v) => { if (v.shadow) v.shadow.setVisible(caps.shadows); });
+    }
   }
 
   _initSpeedHUD() {
@@ -443,9 +496,11 @@ export default class GameScene extends Phaser.Scene {
     const btnFont = fs(HUD.btnFontSize);
     /** @type {any[]} */
     const btnDefs = [[this._gasBtn, this._gasBtnText, gasX], [this._nitroBtn, this._nitroBtnText, nitroBtnX]];
+    // The touch controls replace the on-screen HUD buttons on touch devices.
+    const touch = !!this._touch;
     btnDefs.forEach(([rect, txt, x]) => {
-      rect.setPosition(x, btnY).setScale(hs);
-      txt.setPosition(x, btnY).setFontSize(btnFont);
+      rect.setPosition(x, btnY).setScale(hs).setVisible(!touch);
+      txt.setPosition(x, btnY).setFontSize(btnFont).setVisible(!touch);
     });
 
     // ---- centered texts and overlays ----
@@ -471,8 +526,10 @@ export default class GameScene extends Phaser.Scene {
       gap: rr(left, gapLabelY - labelSize, gaugeW, gapBarY + barH - (gapLabelY - labelSize)),
       heat: rr(left, heatLabelY - heatLabelSize, gaugeW, heatBarY + barH - (heatLabelY - heatLabelSize)),
       nitro: rr(nitroX, nitroY - nitroFont, nitroW, nitroH + nitroFont),
-      gasBtn: rr(gasX - btnW / 2, btnY - btnH / 2, btnW, btnH),
-      nitroBtn: rr(nitroBtnX - btnW / 2, btnY - btnH / 2, btnW, btnH)
+      ...(this._touch ? {} : {
+        gasBtn: rr(gasX - btnW / 2, btnY - btnH / 2, btnW, btnH),
+        nitroBtn: rr(nitroBtnX - btnW / 2, btnY - btnH / 2, btnW, btnH)
+      })
     };
 
     // ---- geometry used by the per-frame drawing ----
@@ -888,6 +945,7 @@ export default class GameScene extends Phaser.Scene {
       }
     }
     if (this._hud) this._layoutHUD();
+    if (this._touch) this._touch.layout();
     if (this._gradeOverlay) { this._gradeOverlay.setPosition(w/2,h/2); this._gradeOverlay.setSize(w,h); }
     if (this._vignetteGfx && this._animQuality !== 'low') {
       this._vignetteGfx.clear();
@@ -1002,7 +1060,12 @@ export default class GameScene extends Phaser.Scene {
 
   _initTrafficPool() { for (let i = 0; i < 24; i++) { const img = /** @type {any} */ (this.add.image(-100, -100, 'v_kandy_bus').setActive(false).setVisible(false).setDepth(6)); img.shadow = this.add.image(-100, -100, 'shadow_soft').setActive(false).setVisible(false).setDepth(5).setAlpha(0.35); img.trafficKey = null; img.vehicleSpeed = 0; img.lane = -1; img._hitId = i; this.trafficGroup.add(img); } }
   _pickTrafficKey() { const allowed = this.cfg.variety || ['cars_tuktuks', 'buses', 'motorcycles', 'carts']; const entries = Object.entries(TRAFFIC_TYPES).filter(([, v]) => allowed.includes(v.group)); const pool = entries.length ? entries : Object.entries(TRAFFIC_TYPES); const total = pool.reduce((s, [, v]) => s + v.weight, 0); let r = Phaser.Math.FloatBetween(0, total); for (const [key, v] of pool) { r -= v.weight; if (r <= 0) return key; } return pool[0][0]; }
-  spawnTrafficRow(forceSingle = false) { const maxB = this.cfg.maxBlocked || 2; const maxBlocked = forceSingle ? 1 : (this._lastRowBlockedCount >= maxB ? Phaser.Math.Between(1, Math.max(1, maxB - 1)) : Phaser.Math.Between(1, maxB)); const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2, 3]).slice(0, Math.min(maxBlocked, 3)); lanes.forEach((lane) => this._spawnVehicle(lane, this._pickTrafficKey())); this._lastRowBlockedCount = lanes.length; this._currentSpawnInterval = this.cfg.spawnRate * Phaser.Math.FloatBetween(1 - SPAWN_INTERVAL_VARIATION, 1 + SPAWN_INTERVAL_VARIATION); if (this._spawnTimer) /** @type {any} */ (this._spawnTimer).delay = this._currentSpawnInterval; }
+  spawnTrafficRow(forceSingle = false) {
+    if (this.trafficGroup) {
+      const activeCount = this.trafficGroup.getChildren().filter((v) => v.active).length;
+      if (activeCount >= this._qualityCaps.maxVehicles) return;
+    }
+    const maxB = this.cfg.maxBlocked || 2; const maxBlocked = forceSingle ? 1 : (this._lastRowBlockedCount >= maxB ? Phaser.Math.Between(1, Math.max(1, maxB - 1)) : Phaser.Math.Between(1, maxB)); const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2, 3]).slice(0, Math.min(maxBlocked, 3)); lanes.forEach((lane) => this._spawnVehicle(lane, this._pickTrafficKey())); this._lastRowBlockedCount = lanes.length; this._currentSpawnInterval = this.cfg.spawnRate * Phaser.Math.FloatBetween(1 - SPAWN_INTERVAL_VARIATION, 1 + SPAWN_INTERVAL_VARIATION); if (this._spawnTimer) /** @type {any} */ (this._spawnTimer).delay = this._currentSpawnInterval; }
 
   _spawnVehicle(lane, key, y = -120) {
     const v = this.trafficGroup.getFirstDead(false);
@@ -1271,6 +1334,7 @@ export default class GameScene extends Phaser.Scene {
         this._checkNearMiss(v);
         v.shadow.x = v.x + 2;
         v.shadow.y = v.y + v.displayHeight * 0.34;
+        v.shadow.setVisible(this._qualityCaps.shadows);
         if (v.y - v.displayHeight > this.scale.height + 40) { this._seenVehicles.delete(v._hitId); v.setActive(false).setVisible(false).setPosition(-100, -100); v.shadow.setActive(false).setVisible(false).setPosition(-100, -100); v.trafficKey = null; v.lane = -1; }
       });
     }
@@ -1357,6 +1421,8 @@ export default class GameScene extends Phaser.Scene {
     this._updateSpeedHUD(time);
     this._updateGangGapIndicator(this._gangGap < Speed.GANG_GAP.warningThreshold);
     this._updateEngineSound();
+    if (this._touch) this._touch.setNitroReady(this._nitroLevel > Speed.NITRO.minToStart && !this._heat.overheated);
+    if (this._qualityMonitor.sample(delta)) this._applyQualityCaps();
 
     if (this.debugText.visible) {
       const st = this.chaseSM.getState(); const tLeft = Math.ceil(this.chaseSM.getChaseTimeLeft() / 100) / 10;

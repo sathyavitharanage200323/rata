@@ -691,6 +691,7 @@ export default class LoadingScene extends Phaser.Scene {
       }
       this.input.keyboard?.once("keydown-ENTER", () => this._openCover());
       this.input.keyboard?.once("keydown-SPACE", () => this._openCover());
+      this.input.once("pointerdown", () => this._openCover());
       if (this._book) this._book.uiState.coverReady = true;
       return;
     }
