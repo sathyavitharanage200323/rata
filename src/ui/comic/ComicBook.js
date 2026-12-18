@@ -5,7 +5,7 @@
 
 import { COMIC } from '../../config.js';
 import { loadSettings } from '../../uiSettings.js';
-import { makeCanvasTexture } from '../../utils.js';
+import { createHalftoneTexture } from '../../textureFactory.js';
 import { drawComicPanel } from './comicDraw.js';
 
 // ?classic=1 keeps the pre-comic screen flow available as a fallback.
@@ -56,13 +56,7 @@ export class ComicBook {
   }
 
   _createTextures() {
-    if (this.scene.textures.exists(COMIC.halftoneKey)) return;
-    makeCanvasTexture(this.scene, COMIC.halftoneKey, COMIC.halftoneTile, COMIC.halftoneTile, (ctx) => {
-      ctx.fillStyle = '#111111';
-      ctx.beginPath();
-      ctx.arc(COMIC.halftoneTile / 2, COMIC.halftoneTile / 2, COMIC.halftoneDotRadius, 0, Math.PI * 2);
-      ctx.fill();
-    });
+    createHalftoneTexture(this.scene);
   }
 
   _buildPages() {

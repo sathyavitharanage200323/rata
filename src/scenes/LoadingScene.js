@@ -1,9 +1,14 @@
 import Phaser from "phaser";
-import { AUDIO_KEYS, COMIC } from "../config.js";
+import { AUDIO_KEYS, AUDIO_AVAILABLE, COMIC } from "../config.js";
 import { assetUrl } from "../utils/assetUrl.js";
+import { makeCanvasTexture } from "../utils.js";
 import { queueUIIcons, setupUIIconFallback } from "../uiIcons.js";
 import { isClassicMode } from "../ui/comic/ComicBook.js";
 import { speechBubble, burst } from "../ui/comic/comicDraw.js";
+import { createLoadProgress } from "../loadingProgress.js";
+import { readSavedData } from "../savedData.js";
+import { GENERATED_TEXTURES } from "../textureFactory.js";
+import { setupAudioPlaceholders } from "../audioAssets.js";
 
 export default class LoadingScene extends Phaser.Scene {
   constructor() {
@@ -33,10 +38,83 @@ export default class LoadingScene extends Phaser.Scene {
     this._vrooms = [];
     this._tuktukSrcW = 28;
     this._tuktukSrcH = 20;
+    // staged loading pipeline (Step 23)
+    this._pipeline = null;
+    this._pipelineDone = false;
+    this._tapShown = false;
+    this._stageText = null;
+    this._counterText = null;
+    this._lastStageText = '';
+    this._lastCounterText = '';
+    this._failures = [];
+    this._totalFiles = 0;
+    this._loggedFailures = new Set();
+    this._saved = null;
+    this._retryPanel = null;
+    this._audioUnlocked = false;
   }
 
-  preload() {
-    setupUIIconFallback(this);
+  // ---------------- staged loading pipeline (Step 23) ----------------
+  // Weighted, event-driven progress: fonts resolve, the Phaser loader reports
+  // file completions, textures are built in chunks, saved data is validated.
+  // Nothing here is timer-driven fake progress.
+
+  _stages() {
+    return [
+      { id: 'fonts', label: 'Loading fonts', weight: 5 },
+      { id: 'images', label: 'Loading images', weight: 55 },
+      { id: 'audio', label: 'Loading audio', weight: 10 },
+      { id: 'textures', label: 'Building textures', weight: 20 },
+      { id: 'saved', label: 'Reading saved data', weight: 10 }
+    ];
+  }
+
+  async _runPipeline() {
+    const progress = createLoadProgress(this._stages());
+    this._pipeline = progress;
+    try {
+      await this._stageFonts(progress);
+      if (!this.sys.isActive()) return;
+      await this._stageImages(progress);
+      if (!this.sys.isActive()) return;
+      await this._stageAudio(progress);
+      if (!this.sys.isActive()) return;
+      // Failure gate: more than a quarter of the files failed -> offer a retry.
+      if (this._totalFiles > 0 && this._failures.length / this._totalFiles > 0.25) {
+        await this._showConnectionProblem();
+        if (!this.sys.isActive()) return;
+      }
+      this._createFailedPlaceholders();
+      await this._stageTextures(progress);
+      if (!this.sys.isActive()) return;
+      this._stageSavedData(progress);
+    } catch (e) {
+      console.warn('[loading] pipeline error:', e);
+    }
+    if (!this.sys.isActive()) return;
+    progress.complete();
+    this._pipelineDone = true;
+  }
+
+  // Stage 1: fonts (4s timeout each, then continue with the fallback).
+  async _stageFonts(progress) {
+    const specs = COMIC.fontLoadSpecs;
+    let done = 0;
+    progress.set('fonts', 0, `0/${specs.length}`);
+    await Promise.all(specs.map((spec) => {
+      const load = (typeof document !== 'undefined' && document.fonts && document.fonts.load)
+        ? document.fonts.load(spec).catch(() => [])
+        : Promise.resolve([]);
+      const timeout = new Promise((resolve) => setTimeout(resolve, 4000));
+      return Promise.race([load, timeout]).then(() => {
+        done++;
+        progress.set('fonts', done / specs.length, `${done}/${specs.length}`);
+      });
+    }));
+  }
+
+  // Queue every image the game uses (all paths resolved through assetUrl).
+  _queueImages() {
     // load sence/story images
     this.load.image("sence1", assetUrl("assets/sence 1.png"));
     this.load.image("sence2", assetUrl("assets/sence 2.png"));
@@ -97,11 +175,8 @@ export default class LoadingScene extends Phaser.Scene {
     this.load.image("flower_strip", assetUrl("assets/traffic_chase_sprite_pack/environment/flower_roadside_strip.png"));
     this.load.image("flag_awning", assetUrl("assets/sri_lanka_traffic_game_assets/environment/sri_lanka_flag_and_awning.png"));
     this.load.image("sidewalk", assetUrl("assets/sri_lanka_traffic_game_assets/environment/left_sidewalk_and_pedestrians.png"));
-    // shadow_soft is code-generated on demand (GameScene._createShadowTexture) - no loader entry needed
+    // shadow_soft is code-generated (textureFactory) - no loader entry needed
     this.load.image("shadow", assetUrl("assets/tuktuk_separate_sprites/vehicle/ground_shadow.png"));
-    // audio: only the files listed in AUDIO_AVAILABLE (from registry)
-    const audioAssets = this.registry.get("audioAssets") || {};
-    AUDIO_KEYS.forEach((k) => { if (audioAssets[k]) this.load.audio(k, assetUrl(audioAssets[k])); });
     // queue UI icons used in menu/screens
     queueUIIcons(this, [
       "play", "continue", "high_score", "settings", "how_to_play", "garage",
@@ -109,15 +184,173 @@ export default class LoadingScene extends Phaser.Scene {
       "music_on", "music_off", "sound_on", "sound_off", "vibration", "language", "information", "help",
       "star_rating", "race_flag", "back", "skip", "next_mission", "speed_boost", "nitro_bar", "coin_counter"
     ]);
-    this.load.start();
+  }
+
+  // Queue a loader batch and report per-file progress. Failed files are kept
+  // for the retry gate; each one is logged exactly once.
+  _loadBatch(progress, stageId, queueFn) {
+    return new Promise((resolve) => {
+      queueFn();
+      const total = this.load.list.size; // totalToLoad is only assigned by start()
+      if (!total) { progress.set(stageId, 1, '0/0'); resolve({ failed: [] }); return; }
+      let done = 0;
+      const failed = [];
+      const onFile = () => { done++; progress.set(stageId, done / total, `${done}/${total}`); };
+      const onError = (file) => {
+        done++;
+        failed.push({ key: file.key, type: file.type, url: file.url });
+        if (!this._loggedFailures.has(file.key)) {
+          this._loggedFailures.add(file.key);
+          console.warn(`[loading] failed to load ${file.type} "${file.key}" (${file.url}) - using placeholder`);
+        }
+        progress.set(stageId, done / total, `${done}/${total}`);
+      };
+      this.load.on('filecomplete', onFile);
+      this.load.on('loaderror', onError);
+      this.load.once('complete', () => {
+        this.load.off('filecomplete', onFile);
+        this.load.off('loaderror', onError);
+        this._totalFiles += total;
+        this._failures.push(...failed);
+        resolve({ failed });
+      });
+      this.load.start();
+    });
+  }
+
+  // Stage 2: images.
+  async _stageImages(progress) {
+    progress.set('images', 0, '0/0');
+    setupUIIconFallback(this);
+    await this._loadBatch(progress, 'images', () => this._queueImages());
+  }
+
+  // Stage 3: audio - only files listed in AUDIO_AVAILABLE.
+  async _stageAudio(progress) {
+    progress.set('audio', 0, '0/0');
+    await this._loadBatch(progress, 'audio', () => {
+      AUDIO_KEYS.forEach((k) => {
+        if (!AUDIO_AVAILABLE[k]) return;
+        if (this.cache.audio.exists(k)) return;
+        this.load.audio(k, assetUrl('assets/audio/' + AUDIO_AVAILABLE[k]));
+      });
+    });
+  }
+
+  // Placeholders for whatever is still missing after the retry gate.
+  _createFailedPlaceholders() {
+    this._failures.filter((f) => f.type !== 'audio').forEach((f) => {
+      if (this.textures.exists(f.key)) return;
+      makeCanvasTexture(this, f.key, 32, 32, (ctx) => {
+        ctx.fillStyle = '#d9d0bb'; ctx.fillRect(0, 0, 32, 32);
+        ctx.strokeStyle = '#e63946'; ctx.lineWidth = 3;
+        ctx.strokeRect(2, 2, 28, 28);
+        ctx.beginPath(); ctx.moveTo(2, 2); ctx.lineTo(30, 30); ctx.moveTo(30, 2); ctx.lineTo(2, 30); ctx.stroke();
+      });
+    });
+    const failedAudio = this._failures.filter((f) => f.type === 'audio').map((f) => f.key);
+    const invalid = AUDIO_KEYS.filter((k) => !AUDIO_AVAILABLE[k] || failedAudio.includes(k));
+    if (invalid.length) setupAudioPlaceholders(this, { valid: {}, invalid });
+  }
+
+  // Retry gate UI: shown when more than 25% of the files failed.
+  _showConnectionProblem() {
+    return new Promise((resolve) => {
+      const build = () => {
+        this._hideRetryPanel();
+        this._retryPanel = this._buildRetryPanel(() => { retry(); });
+      };
+      const retry = async () => {
+        this._hideRetryPanel();
+        const { failed } = await this._retryFiles(this._failures.slice());
+        this._failures = failed;
+        if (this._totalFiles > 0 && this._failures.length / this._totalFiles > 0.25) { build(); return; }
+        resolve(undefined);
+      };
+      build();
+    });
+  }
+
+  _retryFiles(files) {
+    return new Promise((resolve) => {
+      if (!files.length) { resolve({ failed: [] }); return; }
+      const failed = [];
+      const onFile = () => {};
+      const onError = (file) => { failed.push({ key: file.key, type: file.type, url: file.url }); };
+      this.load.on('filecomplete', onFile);
+      this.load.on('loaderror', onError);
+      this.load.once('complete', () => {
+        this.load.off('filecomplete', onFile);
+        this.load.off('loaderror', onError);
+        resolve({ failed });
+      });
+      files.forEach((f) => {
+        if (f.type === 'audio') this.load.audio(f.key, f.url);
+        else this.load.image(f.key, f.url);
+      });
+      this.load.start();
+    });
+  }
+
+  _buildRetryPanel(onRetry) {
+    const w = this.scale.width, h = this.scale.height;
+    const c = this.add.container(w / 2, h / 2).setDepth(50);
+    if (this._classic) {
+      const bg = this.add.rectangle(0, 0, Math.min(460, w - 40), 180, 0x111111, 0.95).setStrokeStyle(3, 0xffffff);
+      const t1 = this.add.text(0, -48, 'Connection problem', { fontSize: '24px', color: '#ffffff' }).setOrigin(0.5);
+      const t2 = this.add.text(0, -14, 'Some files could not be loaded.', { fontSize: '15px', color: '#cccccc' }).setOrigin(0.5);
+      const btn = this.add.rectangle(0, 48, 180, 52, 0x222222, 1).setStrokeStyle(3, 0xffffff).setInteractive({ useHandCursor: true });
+      const bt = this.add.text(0, 48, 'RETRY', { fontSize: '22px', color: '#ffffff' }).setOrigin(0.5);
+      btn.on('pointerdown', onRetry);
+      c.add([bg, t1, t2, btn, bt]);
+      return c;
+    }
+    const pw = Math.min(460, w * 0.8), ph = Math.min(240, h * 0.5);
+    const g = this.add.graphics();
+    g.fillStyle(COMIC.paperColor, 1); g.fillRoundedRect(-pw / 2, -ph / 2, pw, ph, 10);
+    g.lineStyle(6, COMIC.inkColor, 1); g.strokeRoundedRect(-pw / 2, -ph / 2, pw, ph, 10);
+    const title = this.add.text(0, -ph * 0.28, 'CONNECTION PROBLEM', { fontFamily: COMIC.fontDisplay, fontSize: '28px', color: '#111111' }).setOrigin(0.5);
+    const msg = this.add.text(0, -ph * 0.05, 'Some files could not be loaded.', { fontFamily: COMIC.fontCaption, fontSize: '16px', color: '#333333' }).setOrigin(0.5);
+    const bw = Math.min(220, pw - 80), bh = 52;
+    const bg = this.add.graphics();
+    bg.fillStyle(COMIC.accentYellow, 1); bg.fillRoundedRect(-bw / 2, ph * 0.14, bw, bh, 8);
+    bg.lineStyle(4, COMIC.inkColor, 1); bg.strokeRoundedRect(-bw / 2, ph * 0.14, bw, bh, 8);
+    const bt = this.add.text(0, ph * 0.14 + bh / 2, 'RETRY', { fontFamily: COMIC.fontDisplay, fontSize: '26px', color: '#111111' }).setOrigin(0.5);
+    const hit = this.add.rectangle(0, ph * 0.14 + bh / 2, bw, bh, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', onRetry);
+    c.add([g, title, msg, bg, bt, hit]);
+    return c;
+  }
+
+  _hideRetryPanel() {
+    if (this._retryPanel) { this._retryPanel.destroy(); this._retryPanel = null; }
+  }
+
+  // Stage 4: build the generated textures in small chunks over several frames
+  // so the bar keeps moving and slow phones never freeze.
+  async _stageTextures(progress) {
+    const jobs = GENERATED_TEXTURES;
+    progress.set('textures', 0, `0/${jobs.length}`);
+    for (let i = 0; i < jobs.length; i++) {
+      try { jobs[i].create(this); } catch (e) { console.warn('[loading] texture failed:', jobs[i].id, e); }
+      progress.set('textures', (i + 1) / jobs.length, `${i + 1}/${jobs.length}`);
+      await new Promise((resolve) => this.time.delayedCall(1, () => resolve(undefined)));
+    }
+  }
+
+  // Stage 5: read + validate saved data.
+  _stageSavedData(progress) {
+    progress.set('saved', 0.2, 'reading');
+    this._saved = readSavedData();
+    progress.set('saved', 1, 'validated');
   }
 
   create() {
     this._done = false;
-    this._minEndTime = this.time.now + 1800;
     this._classic = isClassicMode();
     if (this._classic) this._createClassic();
     else this._createComic();
+    this._runPipeline();
   }
 
   // ---------------- classic flow (?classic=1) ----------------
@@ -189,6 +422,8 @@ export default class LoadingScene extends Phaser.Scene {
     this._barFillG = this.add.graphics().setDepth(4);
     this._shimmerG = this.add.graphics().setDepth(4);
     this._pctText = this.add.text(w / 2, this._barY - 26, "0%", { fontSize: "20px", color: "#ffffff" }).setOrigin(0.5).setDepth(4);
+    this._stageText = this.add.text(this._barX, this._barY - 50, '', { fontSize: "15px", color: "#ffffff" }).setOrigin(0, 0.5).setDepth(4);
+    this._counterText = this.add.text(this._barX + this._barW, this._barY - 50, '', { fontSize: "14px", color: "#cccccc" }).setOrigin(1, 0.5).setDepth(4);
     this._tuktukTexKey = this._createTuktukTexture();
     this._tuktuk = this.add.image(this._barX, this._barY + this._barH / 2 + 8, this._tuktukTexKey).setOrigin(0.5).setDepth(4);
 
@@ -273,7 +508,13 @@ export default class LoadingScene extends Phaser.Scene {
     this._pctText = comic.add.text(0, this._barY + 46, "0%", {
       fontFamily: COMIC.fontCaption, fontSize: "26px", fontStyle: "bold", color: "#111111"
     }).setOrigin(0.5);
-    c.add([this._barFillG, this._pctText]);
+    this._stageText = comic.add.text(stripX, this._barY + 88, '', {
+      fontFamily: COMIC.fontCaption, fontSize: "20px", color: "#111111"
+    }).setOrigin(0, 0.5);
+    this._counterText = comic.add.text(stripX + stripW, this._barY + 88, '', {
+      fontFamily: COMIC.fontCaption, fontSize: "16px", color: "#444444"
+    }).setOrigin(1, 0.5);
+    c.add([this._barFillG, this._pctText, this._stageText, this._counterText]);
 
     // --- onomatopoeia pops at 25 / 50 / 75 ---
     const vroomDefs = [
@@ -331,6 +572,7 @@ export default class LoadingScene extends Phaser.Scene {
   async _openCover() {
     if (this._opening || !this._book) return;
     this._opening = true;
+    this._unlockAudio();
     await this._book.flipPage(1);
     await this._book.goTo("menu", { duration: 700 });
     if (this.sys.isActive()) this.scene.start("MainMenuScene");
@@ -366,20 +608,53 @@ export default class LoadingScene extends Phaser.Scene {
       this._barBgG.fillRect(this._barX - 2, this._barY - 2, this._barW + 4, this._barH + 4);
     }
     if (this._pctText) this._pctText.setPosition(w / 2, this._barY - 26);
+    if (this._stageText) this._stageText.setPosition(this._barX, this._barY - 50);
+    if (this._counterText) this._counterText.setPosition(this._barX + this._barW, this._barY - 50);
   }
 
   update(time, delta) {
     if (this._done) return;
-    const target = this.load && this.load.isLoading() ? this.load.progress : 1;
-    this._progressTarget = target;
-    const dt = delta / 1000; this._progress = this._progress + (target - this._progress) * (1 - Math.exp(-2.0 * dt)); if (this._progress < 0) this._progress = 0; if (this._progress > 1) this._progress = 1;
+    const target = this._pipeline ? this._pipeline.overall() : 0;
+    const dt = delta / 1000;
+    const next = this._progress + (target - this._progress) * (1 - Math.exp(-2.0 * dt));
+    // progress never moves backward (AGENT_RULES Rule 7)
+    this._progress = Math.max(this._progress, Math.min(1, Math.max(0, next)));
+
+    if (this._pipeline) {
+      const cur = this._pipeline.current();
+      this._setStageText(cur.label, cur.counter);
+    }
 
     if (this._classic) this._updateClassicProgress();
     else this._updateComicProgress();
 
-    if (this.time.now < this._minEndTime) return;
-    if (this.load && this.load.isLoading()) return;
-    this._beginDone();
+    if (this._pipelineDone && !this._tapShown && this._progress >= 0.995) {
+      this._progress = 1;
+      this._beginDone();
+    }
+  }
+
+  _setStageText(label, counter) {
+    if (label !== this._lastStageText) {
+      this._lastStageText = label;
+      if (this._stageText) this._stageText.setText(label);
+    }
+    if (counter !== this._lastCounterText) {
+      this._lastCounterText = counter;
+      if (this._counterText) this._counterText.setText(counter);
+    }
+  }
+
+  // The first tap is the audio unlock (mobile browsers block audio before it).
+  _unlockAudio() {
+    if (this._audioUnlocked) return;
+    try {
+      const snd = /** @type {any} */ (this.sound);
+      if (snd && snd.locked && typeof snd.unlock === 'function') snd.unlock();
+      const ctx = snd && snd.context;
+      if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') ctx.resume();
+      this._audioUnlocked = true;
+    } catch (e) { /* ignore */ }
   }
 
   _updateClassicProgress() {
@@ -404,10 +679,12 @@ export default class LoadingScene extends Phaser.Scene {
   }
 
   _beginDone() {
-    if (this._done) return;
+    if (this._done || this._tapShown) return;
+    this._tapShown = true;
     this._done = true;
     if (!this._classic) {
-      // comic cover: reveal the pulsing PLAY button and wait for input
+      // comic cover: 100% reached -> "Tap to start", pulsing PLAY, wait for input
+      this._setStageText('Tap to start', '');
       if (this._playBtn) {
         this._playBtn.setVisible(true);
         this.tweens.add({ targets: this._playBtn, scale: { from: 1, to: 1.08 }, duration: 600, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
@@ -443,10 +720,13 @@ export default class LoadingScene extends Phaser.Scene {
     if (this._barFillG) this._barFillG.destroy();
     if (this._shimmerG) this._shimmerG.destroy();
     if (this._pctText) this._pctText.destroy();
+    if (this._stageText) this._stageText.destroy();
+    if (this._counterText) this._counterText.destroy();
     if (this._tuktuk) this._tuktuk.destroy();
     if (this._tipText) this._tipText.destroy();
     this._bg = null; this._dark = null; this._frameG = null;
     this._barBgG = null; this._barFillG = null; this._shimmerG = null;
     this._pctText = null; this._tuktuk = null; this._tipText = null;
+    this._stageText = null; this._counterText = null;
   }
 }

@@ -11,7 +11,7 @@
 import { loadSettings, toggleMusicAndSfx, vibrate } from '../uiSettings.js';
 import * as Speed from '../speed.js';
 import { uiIconKey } from '../uiIcons.js';
-import { makeCanvasTexture } from '../utils.js';
+import { createShadowTexture, createDustTexture, createSmokeTexture, createGangMarkerTexture } from '../textureFactory.js';
 import { classifyHit, getHeroHitbox, getVehicleHitbox } from '../collision.js';
 import { createChaseStateMachine, CHASE_STATES } from '../chaseState.js';
 import { getGameplayLayout } from '../layout.js';
@@ -84,46 +84,15 @@ export default class GameScene extends Phaser.Scene {
   }
 
   _createShadowTexture() {
-    // Soft ellipse shadow, 80x40, ~35% opacity (code-generated; no image file).
-    makeCanvasTexture(this, 'shadow_soft', 80, 40, (ctx) => {
-      ctx.save();
-      ctx.scale(1, 0.5);
-      const grad = ctx.createRadialGradient(40, 40, 0, 40, 40, 40);
-      grad.addColorStop(0, 'rgba(0,0,0,0.35)');
-      grad.addColorStop(0.65, 'rgba(0,0,0,0.22)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(40, 40, 40, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    });
+    createShadowTexture(this);
   }
 
   _createDustTexture() {
-    // Small soft circle, 16x16.
-    makeCanvasTexture(this, 'dust_tex', 16, 16, (ctx) => {
-      const grad = ctx.createRadialGradient(8, 8, 0, 8, 8, 8);
-      grad.addColorStop(0, 'rgba(221,221,204,0.8)');
-      grad.addColorStop(0.6, 'rgba(221,221,204,0.4)');
-      grad.addColorStop(1, 'rgba(221,221,204,0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 16, 16);
-    });
+    createDustTexture(this);
   }
 
   _createSmokeTexture() {
-    // Soft round puff used for engine smoke / red steam (generated, no asset).
-    const s = HEAT.smokeTextureSize;
-    makeCanvasTexture(this, 'smoke_puff', s, s, (ctx) => {
-      const half = s / 2;
-      const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-      grad.addColorStop(0, 'rgba(255,255,255,0.9)');
-      grad.addColorStop(0.55, 'rgba(255,255,255,0.45)');
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, s, s);
-    });
+    createSmokeTexture(this);
   }
 
   create() {
@@ -326,15 +295,7 @@ export default class GameScene extends Phaser.Scene {
     this._gapLabel = this.add.text(0, 0, 'GANG GAP', {
       fontFamily: COMIC.fontDisplay, fontSize: '11px', color: '#111111'
     }).setOrigin(0, 1).setDepth(202);
-    makeCanvasTexture(this, 'gang_marker', 18, 18, (ctx) => {
-      ctx.fillStyle = '#ff2222';
-      ctx.beginPath(); ctx.arc(9, 9, 8, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('!', 9, 9.5);
-    });
+    createGangMarkerTexture(this);
     this._gapIcon = this.add.image(0, 0, 'gang_marker').setOrigin(0, 0.5).setDepth(203).setVisible(false);
 
     // --- heat gauge (left column, above the gang gap bar) ---

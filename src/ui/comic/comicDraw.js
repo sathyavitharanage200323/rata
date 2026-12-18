@@ -206,9 +206,9 @@ export function hatchFill(g, x, y, w, h, spacing = 14, color = COMIC.inkColor, a
 
 // Load the display + Sinhala fonts through the CSS Font Loading API.
 // Never rejects: falls back to whatever is available after the timeout.
-export function loadComicFonts(timeoutMs = COMIC.fontTimeoutMs) {
+export function loadComicFonts(timeoutMs = COMIC.fontTimeoutMs, specs = COMIC.fontLoadSpecs) {
   if (typeof document === 'undefined' || !document.fonts || !document.fonts.load) return Promise.resolve(false);
-  const loads = COMIC.fontLoadSpecs.map((spec) => document.fonts.load(spec).catch(() => []));
+  const loads = specs.map((spec) => document.fonts.load(spec).catch(() => []));
   const all = Promise.all(loads).then(() => true).catch(() => false);
   const timeout = new Promise((resolve) => setTimeout(() => resolve(false), timeoutMs));
   return Promise.race([all, timeout]).catch(() => false);
