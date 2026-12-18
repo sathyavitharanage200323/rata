@@ -4,6 +4,14 @@ interface Window {
   __comic?: any;
 }
 
+interface ImportMetaEnv {
+  readonly BASE_URL: string;
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+
 interface HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
 }

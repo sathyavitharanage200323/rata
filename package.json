@@ -9,8 +9,9 @@
     "preview": "vite preview",
     "optimize": "node scripts/optimize.mjs",
     "typecheck": "node scripts/typecheck.mjs",
+    "check:assets": "node scripts/check-assets.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "check": "npm run typecheck && npm run smoke"
+    "check": "npm run typecheck && npm run build && npm run check:assets && npm run smoke"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0",

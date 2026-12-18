@@ -1,5 +1,7 @@
 // Icon paths for the rata_game_ui_icon_pack files.
 // Each icon is loaded with the texture key 'ui_<name>' (e.g. 'ui_play').
+import { assetUrl } from './utils/assetUrl.js';
+
 export const UI_ICON_PATHS = {
   "achievement_badge": "assets/rata_game_ui_icon_pack/game_features/achievement_badge.png",
   "back": "assets/rata_game_ui_icon_pack/navigation_controls/back.png",
@@ -58,7 +60,7 @@ export function queueUIIcons(scene, names) {
       console.warn('[ui_icon] ' + key + ': no file found - using placeholder');
       return;
     }
-    scene.load.image(key, UI_ICON_PATHS[n]);
+    scene.load.image(key, assetUrl(UI_ICON_PATHS[n]));
   });
 }
 

@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { AUDIO_KEYS, COMIC } from "../config.js";
+import { assetUrl } from "../utils/assetUrl.js";
 import { queueUIIcons, setupUIIconFallback } from "../uiIcons.js";
 import { isClassicMode } from "../ui/comic/ComicBook.js";
 import { speechBubble, burst } from "../ui/comic/comicDraw.js";
@@ -37,70 +38,70 @@ export default class LoadingScene extends Phaser.Scene {
   preload() {
     setupUIIconFallback(this);
     // load sence/story images
-    this.load.image("sence1", "assets/sence 1.png");
-    this.load.image("sence2", "assets/sence 2.png");
-    this.load.image("sence3", "assets/sence 3.png");
+    this.load.image("sence1", assetUrl("assets/sence 1.png"));
+    this.load.image("sence2", assetUrl("assets/sence 2.png"));
+    this.load.image("sence3", assetUrl("assets/sence 3.png"));
     // load level/backdrop images
-    this.load.image("level1", "assets/level 1.png");
-    this.load.image("level2", "assets/level 2.png");
-    this.load.image("level3", "assets/level 3.png");
-    this.load.image("level4", "assets/level 4.png");
-    this.load.image("level5", "assets/level 5.png");
-    this.load.image("gameover", "assets/game over.png");
-    this.load.image("end", "assets/end.png");
+    this.load.image("level1", assetUrl("assets/level 1.png"));
+    this.load.image("level2", assetUrl("assets/level 2.png"));
+    this.load.image("level3", assetUrl("assets/level 3.png"));
+    this.load.image("level4", assetUrl("assets/level 4.png"));
+    this.load.image("level5", assetUrl("assets/level 5.png"));
+    this.load.image("gameover", assetUrl("assets/game over.png"));
+    this.load.image("end", assetUrl("assets/end.png"));
     // game assets - new vehicle keys with v_ prefix
     // hero & tuktuk
-    this.load.image("v_player_tuktuk", "public/assets/rata_vehicle_png_assets/player_tuktuk.png");
-    this.load.image("v_red_tuktuk", "public/assets/rata_vehicle_png_assets/red_tuktuk.png");
-    this.load.image("v_blue_tuktuk", "public/assets/rata_vehicle_png_assets/blue_tuktuk.png");
-    this.load.image("v_yellow_tuktuk", "public/assets/rata_vehicle_png_assets/yellow_tuktuk.png");
+    this.load.image("v_player_tuktuk", assetUrl("assets/rata_vehicle_png_assets/player_tuktuk.png"));
+    this.load.image("v_red_tuktuk", assetUrl("assets/rata_vehicle_png_assets/red_tuktuk.png"));
+    this.load.image("v_blue_tuktuk", assetUrl("assets/rata_vehicle_png_assets/blue_tuktuk.png"));
+    this.load.image("v_yellow_tuktuk", assetUrl("assets/rata_vehicle_png_assets/yellow_tuktuk.png"));
     // cars & hatchbacks
-    this.load.image("v_white_car", "public/assets/rata_vehicle_png_assets/white_car.png");
-    this.load.image("v_silver_car", "public/assets/rata_vehicle_png_assets/silver_car.png");
-    this.load.image("v_red_car", "public/assets/rata_vehicle_png_assets/red_car.png");
-    this.load.image("v_yellow_hatchback", "public/assets/rata_vehicle_png_assets/yellow_hatchback.png");
-    this.load.image("v_blue_hatchback", "public/assets/rata_vehicle_png_assets/blue_hatchback.png");
+    this.load.image("v_white_car", assetUrl("assets/rata_vehicle_png_assets/white_car.png"));
+    this.load.image("v_silver_car", assetUrl("assets/rata_vehicle_png_assets/silver_car.png"));
+    this.load.image("v_red_car", assetUrl("assets/rata_vehicle_png_assets/red_car.png"));
+    this.load.image("v_yellow_hatchback", assetUrl("assets/rata_vehicle_png_assets/yellow_hatchback.png"));
+    this.load.image("v_blue_hatchback", assetUrl("assets/rata_vehicle_png_assets/blue_hatchback.png"));
     // SUV & vans
-    this.load.image("v_black_suv", "public/assets/rata_vehicle_png_assets/black_suv.png");
-    this.load.image("v_yellow_delivery_van", "public/assets/rata_vehicle_png_assets/yellow_delivery_van.png");
-    this.load.image("v_white_delivery_van", "public/assets/rata_vehicle_png_assets/white_delivery_van.png");
+    this.load.image("v_black_suv", assetUrl("assets/rata_vehicle_png_assets/black_suv.png"));
+    this.load.image("v_yellow_delivery_van", assetUrl("assets/rata_vehicle_png_assets/yellow_delivery_van.png"));
+    this.load.image("v_white_delivery_van", assetUrl("assets/rata_vehicle_png_assets/white_delivery_van.png"));
     // buses
-    this.load.image("v_kandy_bus", "public/assets/rata_vehicle_png_assets/kandy_bus.png");
-    this.load.image("v_colombo_bus", "public/assets/rata_vehicle_png_assets/colombo_bus.png");
-    this.load.image("v_white_bus", "public/assets/rata_vehicle_png_assets/white_bus.png");
+    this.load.image("v_kandy_bus", assetUrl("assets/rata_vehicle_png_assets/kandy_bus.png"));
+    this.load.image("v_colombo_bus", assetUrl("assets/rata_vehicle_png_assets/colombo_bus.png"));
+    this.load.image("v_white_bus", assetUrl("assets/rata_vehicle_png_assets/white_bus.png"));
     // motorcycles
-    this.load.image("v_motorcycle_red_rider", "public/assets/rata_vehicle_png_assets/motorcycle_red_rider.png");
-    this.load.image("v_motorcycle_white_rider", "public/assets/rata_vehicle_png_assets/motorcycle_white_rider.png");
-    this.load.image("v_motorcycle_backpack_rider", "public/assets/rata_vehicle_png_assets/motorcycle_backpack_rider.png");
+    this.load.image("v_motorcycle_red_rider", assetUrl("assets/rata_vehicle_png_assets/motorcycle_red_rider.png"));
+    this.load.image("v_motorcycle_white_rider", assetUrl("assets/rata_vehicle_png_assets/motorcycle_white_rider.png"));
+    this.load.image("v_motorcycle_backpack_rider", assetUrl("assets/rata_vehicle_png_assets/motorcycle_backpack_rider.png"));
     // carts
-    this.load.image("v_fruit_cart", "public/assets/rata_vehicle_png_assets/fruit_cart.png");
-    this.load.image("v_snack_cart", "public/assets/rata_vehicle_png_assets/snack_cart.png");
-    this.load.image("v_tea_cart", "public/assets/rata_vehicle_png_assets/tea_cart.png");
+    this.load.image("v_fruit_cart", assetUrl("assets/rata_vehicle_png_assets/fruit_cart.png"));
+    this.load.image("v_snack_cart", assetUrl("assets/rata_vehicle_png_assets/snack_cart.png"));
+    this.load.image("v_tea_cart", assetUrl("assets/rata_vehicle_png_assets/tea_cart.png"));
     // tricycles
-    this.load.image("v_cargo_tricycle", "public/assets/rata_vehicle_png_assets/cargo_tricycle.png");
-    this.load.image("v_green_food_tricycle", "public/assets/rata_vehicle_png_assets/green_food_tricycle.png");
+    this.load.image("v_cargo_tricycle", assetUrl("assets/rata_vehicle_png_assets/cargo_tricycle.png"));
+    this.load.image("v_green_food_tricycle", assetUrl("assets/rata_vehicle_png_assets/green_food_tricycle.png"));
     // old removed keys load as placeholders (will show warning but not crash)
-    this.load.image("v_black_van", "public/assets/rata_vehicle_png_assets/black_van.png");
-    this.load.image("v_white_van", "public/assets/rata_vehicle_png_assets/white_van.png");
-    this.load.image("v_umbrella_fruit_cart", "public/assets/rata_vehicle_png_assets/umbrella_fruit_cart.png");
-    this.load.image("v_bicycle_goods_cart", "public/assets/rata_vehicle_png_assets/bicycle_goods_cart.png");
-    this.load.image("v_hand_goods_cart", "public/assets/rata_vehicle_png_assets/hand_goods_cart.png");
-    this.load.image("v_bullock_cart", "public/assets/rata_vehicle_png_assets/bullock_cart.png");
+    this.load.image("v_black_van", assetUrl("assets/rata_vehicle_png_assets/black_van.png"));
+    this.load.image("v_white_van", assetUrl("assets/rata_vehicle_png_assets/white_van.png"));
+    this.load.image("v_umbrella_fruit_cart", assetUrl("assets/rata_vehicle_png_assets/umbrella_fruit_cart.png"));
+    this.load.image("v_bicycle_goods_cart", assetUrl("assets/rata_vehicle_png_assets/bicycle_goods_cart.png"));
+    this.load.image("v_hand_goods_cart", assetUrl("assets/rata_vehicle_png_assets/hand_goods_cart.png"));
+    this.load.image("v_bullock_cart", assetUrl("assets/rata_vehicle_png_assets/bullock_cart.png"));
     // gang chase sprites and roadside environment props
-    this.load.image("gang_left", "assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_left.png");
-    this.load.image("gang_center", "assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_center.png");
-    this.load.image("gang_right", "assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_right.png");
-    this.load.image("flag_tree", "assets/traffic_chase_sprite_pack/environment/sri_lanka_flag_and_tree.png");
-    this.load.image("market_stall", "assets/traffic_chase_sprite_pack/environment/market_stall.png");
-    this.load.image("schoolchildren", "assets/traffic_chase_sprite_pack/environment/schoolchildren_sidewalk.png");
-    this.load.image("flower_strip", "assets/traffic_chase_sprite_pack/environment/flower_roadside_strip.png");
-    this.load.image("flag_awning", "assets/sri_lanka_traffic_game_assets/environment/sri_lanka_flag_and_awning.png");
-    this.load.image("sidewalk", "assets/sri_lanka_traffic_game_assets/environment/left_sidewalk_and_pedestrians.png");
+    this.load.image("gang_left", assetUrl("assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_left.png"));
+    this.load.image("gang_center", assetUrl("assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_center.png"));
+    this.load.image("gang_right", assetUrl("assets/traffic_chase_sprite_pack/characters/gang_motorcyclist_right.png"));
+    this.load.image("flag_tree", assetUrl("assets/traffic_chase_sprite_pack/environment/sri_lanka_flag_and_tree.png"));
+    this.load.image("market_stall", assetUrl("assets/traffic_chase_sprite_pack/environment/market_stall.png"));
+    this.load.image("schoolchildren", assetUrl("assets/traffic_chase_sprite_pack/environment/schoolchildren_sidewalk.png"));
+    this.load.image("flower_strip", assetUrl("assets/traffic_chase_sprite_pack/environment/flower_roadside_strip.png"));
+    this.load.image("flag_awning", assetUrl("assets/sri_lanka_traffic_game_assets/environment/sri_lanka_flag_and_awning.png"));
+    this.load.image("sidewalk", assetUrl("assets/sri_lanka_traffic_game_assets/environment/left_sidewalk_and_pedestrians.png"));
     // shadow_soft is code-generated on demand (GameScene._createShadowTexture) - no loader entry needed
-    this.load.image("shadow", "assets/tuktuk_separate_sprites/vehicle/ground_shadow.png");
-    // audio: only the ones that passed the probe (from registry)
+    this.load.image("shadow", assetUrl("assets/tuktuk_separate_sprites/vehicle/ground_shadow.png"));
+    // audio: only the files listed in AUDIO_AVAILABLE (from registry)
     const audioAssets = this.registry.get("audioAssets") || {};
-    AUDIO_KEYS.forEach((k) => { if (audioAssets[k]) this.load.audio(k, audioAssets[k]); });
+    AUDIO_KEYS.forEach((k) => { if (audioAssets[k]) this.load.audio(k, assetUrl(audioAssets[k])); });
     // queue UI icons used in menu/screens
     queueUIIcons(this, [
       "play", "continue", "high_score", "settings", "how_to_play", "garage",
@@ -128,7 +129,7 @@ export default class LoadingScene extends Phaser.Scene {
     // blurred cover background using an <img> tag that loads the original
     // loading.png naturally; we just display it scaled.
     const imgEl = document.createElement("img");
-    imgEl.src = "/assets/loading.png";
+    imgEl.src = assetUrl("assets/loading.png");
     const waitForImg = () => {
       if (imgEl.complete && imgEl.naturalWidth && imgEl.naturalHeight) {
         this._bg = this.add.image(w / 2, h / 2, "loading");

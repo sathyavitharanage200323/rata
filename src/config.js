@@ -140,6 +140,22 @@ export const SPAWN_START_DELAY_MS = 1500;
 export const SPAWN_INTERVAL_VARIATION = 0.2;
 export const AUDIO_KEYS = ['engine_loop', 'horn', 'crash', 'gang_siren', 'level_complete', 'escaped', 'ui_click', 'music_main', 'nitro_boost', 'side', 'whencrash'];
 
+// Audio keys that really exist in the public folder (assets/audio), mapped to their file name.
+// Keys not listed here are never requested - they keep their generated placeholder.
+export const AUDIO_AVAILABLE = {
+  crash: 'crash.ogg',
+  engine_loop: 'engine_loop.wav',
+  escaped: 'escaped.ogg',
+  gang_siren: 'gang_siren.wav',
+  horn: 'horn.mp3',
+  level_complete: 'level_complete.mp3',
+  music_main: 'music_main.ogg',
+  nitro_boost: 'nitro_boost.ogg',
+  side: 'side.mp3',
+  ui_click: 'ui_click.ogg',
+  whencrash: 'whencrash.mp3'
+};
+
 // Old boost values moved here for reference (removed from active gameplay)
 export const OLD_BOOST = {
   // Original boost multiplier (removed: Space/Up/W no longer mean boost)
